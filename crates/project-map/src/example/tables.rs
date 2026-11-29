@@ -113,10 +113,10 @@ pub(super) fn modules() -> Vec<ModuleRow> {
             concern: "Coordinates collection, review, map construction and publication.",
             ownership: "Gets a ProjectGraph from the selected language grapher and passes it to Graph evaluator for a GraphEvaluation. Supplies both to Map builder, then sends the resulting ProjectMap to Map persist and Map web.",
             surface: vec![(
-                "srs map",
+                "sst map",
                 ItemKind::Function,
                 Some(
-                    "srs map <root> --language <rust|typescript> [--cache <dir>] --target <target> --configuration <settings> --evaluator <manual|llm> [--workbook <dir>] [--agent <none|wait|claude>] --out <file> [--page <file>] [--serve <address>]",
+                    "sst map <root> --language <rust|typescript> [--cache <dir>] --target <target> --configuration <settings> --evaluator <manual|llm> [--workbook <dir>] [--agent <none|wait|claude>] --out <file> [--page <file>] [--serve <address>]",
                 ),
             )],
         },

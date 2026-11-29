@@ -12,7 +12,7 @@ use std::io::{self, BufRead, Write};
 
 /// The name of the environment variable holding the directory the driver
 /// writes its record files into.
-pub const RECORDS_DIR_VAR: &str = "SRS_RECORDS_DIR";
+pub const RECORDS_DIR_VAR: &str = "SST_RECORDS_DIR";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "record", rename_all = "kebab-case")]

@@ -1,19 +1,19 @@
-//! The `srs` program. It composes the other crates and owns no analysis,
+//! The `sst` program. It composes the other crates and owns no analysis,
 //! judgment or presentation of its own.
 //!
-//! `srs map` builds the graph for a selected build with the language's
+//! `sst map` builds the graph for a selected build with the language's
 //! grapher, evaluates it with the selected evaluator, builds the map, saves
 //! it with map-persist, and shows it: written as a page, served to a
-//! browser, or both. `srs draft` checks, renders or previews a draft laid
+//! browser, or both. `sst draft` checks, renders or previews a draft laid
 //! over its saved base map.
 //!
-//! `srs eval` runs the manual evaluator's answer commands on a workbook that
-//! `srs map --evaluator manual` wrote.
+//! `sst eval` runs the manual evaluator's answer commands on a workbook that
+//! `sst map --evaluator manual` wrote.
 //!
-//! - [`run`] runs `srs map` against injected implementations and outputs.
-//! - [`eval`] runs `srs eval`.
-//! - [`draft`] runs `srs draft`: checks, renders or previews a draft.
-//! - [`show`] runs `srs show`: reopens a saved map and shows its page.
+//! - [`run`] runs `sst map` against injected implementations and outputs.
+//! - [`eval`] runs `sst eval`.
+//! - [`draft`] runs `sst draft`: checks, renders or previews a draft.
+//! - [`show`] runs `sst show`: reopens a saved map and shows its page.
 //! - [`implementations`] names the graphers and evaluators a command can
 //!   select, and the contract for supplying them.
 //! - [`serve`] serves one page over HTTP.

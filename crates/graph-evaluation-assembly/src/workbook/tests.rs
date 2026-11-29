@@ -19,7 +19,7 @@ fn workbook(page_size: usize) -> Workbook {
         &Presentation {
             page_size,
             source: &ByteOffsets,
-            command: Some("srs eval"),
+            command: Some("sst eval"),
             clusters: &ClusterPlan::proposed(),
         },
     )
@@ -83,7 +83,7 @@ fn a_module_piece_lists_its_items_gaps_and_routes_and_how_to_answer() {
     assert!(page.contains("route:r-wire"));
     assert!(page.contains("route:r-write"));
     assert!(!page.contains("route:r-impl"));
-    assert!(page.contains("srs eval judge module:app"));
+    assert!(page.contains("sst eval judge module:app"));
 }
 
 #[test]
@@ -99,7 +99,7 @@ fn long_lists_are_paged_and_each_page_repeats_the_heading_and_instructions() {
         &Presentation {
             page_size: 1,
             source: &ByteOffsets,
-            command: Some("srs eval"),
+            command: Some("sst eval"),
             clusters: &ClusterPlan::proposed(),
         },
     );
@@ -109,7 +109,7 @@ fn long_lists_are_paged_and_each_page_repeats_the_heading_and_instructions() {
     assert!(pages[0].contains("item:app::helper") && pages[1].contains("item:app::main"));
     assert!(pages.iter().all(|p| {
         p.contains("Routes that start, pass through or end in this module: 2")
-            && p.contains("srs eval defer")
+            && p.contains("sst eval defer")
     }));
 }
 
@@ -131,7 +131,7 @@ fn spans_show_lines_when_the_source_is_available_and_byte_offsets_otherwise() {
         &Presentation {
             page_size: 10,
             source: &EveryTenBytes,
-            command: Some("srs eval"),
+            command: Some("sst eval"),
             clusters: &ClusterPlan::proposed(),
         },
     );
@@ -169,7 +169,7 @@ fn without_a_command_pieces_hold_the_evidence_and_no_command_lines() {
     for piece in &workbook.pieces {
         for page in &piece.pages {
             assert!(
-                !page.contains("srs eval") && !page.contains("To record"),
+                !page.contains("sst eval") && !page.contains("To record"),
                 "{page}"
             );
         }
@@ -191,7 +191,7 @@ fn every_module_piece_shows_the_routes_left_out_of_the_whole_graph() {
         &Presentation {
             page_size: 10,
             source: &ByteOffsets,
-            command: Some("srs eval"),
+            command: Some("sst eval"),
             clusters: &ClusterPlan::proposed(),
         },
     );
@@ -233,7 +233,7 @@ fn a_route_used_at_many_sites_shows_the_first_few_and_counts_the_rest() {
         &Presentation {
             page_size: 10,
             source: &ByteOffsets,
-            command: Some("srs eval"),
+            command: Some("sst eval"),
             clusters: &ClusterPlan::proposed(),
         },
     );
@@ -262,7 +262,7 @@ fn a_route_used_at_many_sites_shows_the_first_few_and_counts_the_rest() {
     );
     assert_eq!(
         summary
-            .matches("and 2 more, which `srs eval show route:r-write` lists")
+            .matches("and 2 more, which `sst eval show route:r-write` lists")
             .count(),
         3,
         "{summary}"
@@ -310,7 +310,7 @@ fn planned_workbook(clusters: ClusterPlan) -> Workbook {
         &Presentation {
             page_size: 10,
             source: &ByteOffsets,
-            command: Some("srs eval"),
+            command: Some("sst eval"),
             clusters: &clusters,
         },
     )
@@ -321,7 +321,7 @@ fn the_clusters_piece_asks_for_the_list_from_top_to_bottom() {
     let workbook = workbook(10);
     let page = &workbook.piece(&PieceId::clusters()).unwrap().pages[0];
     assert!(page.contains("from top to bottom"));
-    assert!(page.contains("srs eval clusters <name>"));
+    assert!(page.contains("sst eval clusters <name>"));
     assert_eq!(workbook.fixed_clusters, None);
 }
 
@@ -336,7 +336,7 @@ fn a_fixed_list_is_stated_in_the_clusters_piece_and_every_module_piece() {
     );
     let clusters = &workbook.piece(&PieceId::clusters()).unwrap().pages[0];
     assert!(clusters.contains("fixed, from top to bottom: \"Program\", \"Storage\""));
-    assert!(!clusters.contains("srs eval clusters"));
+    assert!(!clusters.contains("sst eval clusters"));
     let module = &workbook.piece(&PieceId::module("disk")).unwrap().pages[0];
     assert!(
         module.contains("The clusters are fixed, from top to bottom: \"Program\", \"Storage\"")

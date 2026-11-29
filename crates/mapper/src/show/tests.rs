@@ -81,7 +81,7 @@ fn a_draft_is_refused_with_where_to_show_it() {
     };
     let text = map_persist::save(&MapDocument::Draft(draft));
     let error = show(&command(), &text, &mut Recorded::default()).unwrap_err();
-    assert!(error.to_string().contains("srs draft"));
+    assert!(error.to_string().contains("sst draft"));
 }
 
 #[test]

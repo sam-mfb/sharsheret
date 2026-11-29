@@ -1,5 +1,5 @@
-//! `srs map` on sharsheret itself with the Rust grapher and the manual
-//! evaluator, as two runs around `srs eval`. It maps the `map-builder`
+//! `sst map` on sharsheret itself with the Rust grapher and the manual
+//! evaluator, as two runs around `sst eval`. It maps the `map-builder`
 //! package, whose dependencies are few. Needs the pinned toolchain with
 //! `rustc-dev`, like project-graph-rust's own tests; the first run builds
 //! the grapher's driver into the test's cache.
@@ -7,11 +7,11 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-fn srs<S: AsRef<std::ffi::OsStr>>(args: &[S]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_srs"))
+fn sst<S: AsRef<std::ffi::OsStr>>(args: &[S]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_sst"))
         .args(args)
         .output()
-        .expect("srs runs")
+        .expect("sst runs")
 }
 
 fn text(bytes: &[u8]) -> String {
@@ -52,12 +52,12 @@ fn sharsheret_is_mapped_with_the_rust_grapher() {
         out.display().to_string(),
     ];
 
-    let first = srs(&map_args);
+    let first = sst(&map_args);
     assert_eq!(first.status.code(), Some(1), "{}", text(&first.stderr));
     assert!(text(&first.stderr).contains("were not submitted"));
 
     let eval = |args: &[&str]| {
-        let output = srs(&[&["eval", "--workbook", workbook.as_str()], args].concat());
+        let output = sst(&[&["eval", "--workbook", workbook.as_str()], args].concat());
         assert!(output.status.success(), "{}", text(&output.stdout));
         text(&output.stdout)
     };
@@ -79,7 +79,7 @@ fn sharsheret_is_mapped_with_the_rust_grapher() {
     ]);
     eval(&["submit"]);
 
-    let second = srs(&map_args);
+    let second = sst(&map_args);
     assert!(second.status.success(), "{}", text(&second.stderr));
     let saved = std::fs::read_to_string(&out).expect("the map is saved");
     let map_persist::MapDocument::Map(map) = map_persist::load(&saved).expect("the map loads")

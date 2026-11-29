@@ -21,12 +21,12 @@ impl Session {
             &Presentation {
                 page_size: 1,
                 source: &ByteOffsets,
-                command: Some("srs eval"),
+                command: Some("sst eval"),
                 clusters: &ClusterPlan::proposed(),
             },
         );
         store
-            .save_workbook(&workbook, &instructions("srs eval", &workbook))
+            .save_workbook(&workbook, &instructions("sst eval", &workbook))
             .unwrap();
         Session {
             _scratch: scratch,
@@ -37,13 +37,13 @@ impl Session {
     fn run(&self, line: &[&str]) -> (Outcome, String) {
         let args: Vec<String> = line.iter().map(|s| s.to_string()).collect();
         let mut out = Vec::new();
-        let outcome = run("srs eval", &args, &self.store, &mut out).unwrap();
+        let outcome = run("sst eval", &args, &self.store, &mut out).unwrap();
         (outcome, String::from_utf8(out).unwrap())
     }
 
     fn fail(&self, line: &[&str]) -> CommandError {
         let args: Vec<String> = line.iter().map(|s| s.to_string()).collect();
-        run("srs eval", &args, &self.store, &mut Vec::new()).unwrap_err()
+        run("sst eval", &args, &self.store, &mut Vec::new()).unwrap_err()
     }
 }
 
@@ -209,11 +209,11 @@ fn commands_need_a_workbook_except_help() {
     let store = DirStore::new(&scratch.0);
     let mut out = Vec::new();
     assert_eq!(
-        run("srs eval", &["help".to_string()], &store, &mut out).unwrap(),
+        run("sst eval", &["help".to_string()], &store, &mut out).unwrap(),
         Outcome::Done
     );
     assert!(String::from_utf8(out).unwrap().contains("skip-route"));
-    let error = run("srs eval", &["index".to_string()], &store, &mut Vec::new()).unwrap_err();
+    let error = run("sst eval", &["index".to_string()], &store, &mut Vec::new()).unwrap_err();
     assert!(matches!(error, CommandError::NoWorkbook(_)));
 }
 
@@ -224,13 +224,13 @@ fn the_instructions_name_the_project_and_the_command() {
         &Presentation {
             page_size: 10,
             source: &ByteOffsets,
-            command: Some("srs eval"),
+            command: Some("sst eval"),
             clusters: &ClusterPlan::proposed(),
         },
     );
-    let text = instructions("srs eval", &workbook);
+    let text = instructions("sst eval", &workbook);
     assert!(text.starts_with("# Evaluating fixture"));
-    assert!(text.contains("`srs eval submit`"));
+    assert!(text.contains("`sst eval submit`"));
 }
 
 #[test]
@@ -275,7 +275,7 @@ fn show_pages_through_every_site_of_a_route_used_at_many() {
     assert!(piece.contains("fact:f-write-3 ("), "{piece}");
     assert!(!piece.contains("fact:f-write-4 ("), "{piece}");
     assert!(
-        piece.contains("and 97 more, which `srs eval show route:r-write` lists"),
+        piece.contains("and 97 more, which `sst eval show route:r-write` lists"),
         "{piece}"
     );
 

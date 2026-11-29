@@ -23,7 +23,7 @@ impl AgentRunner for ScriptedAgent {
         for line in &self.lines {
             let args: Vec<String> = line.iter().map(|s| s.to_string()).collect();
             let outcome =
-                commands::run("srs eval", &args, &store, &mut Vec::new()).map_err(|e| {
+                commands::run("sst eval", &args, &store, &mut Vec::new()).map_err(|e| {
                     RunError {
                         message: e.to_string(),
                     }
@@ -55,7 +55,7 @@ fn evaluator(root: &PathBuf, runner: Box<dyn AgentRunner>) -> ManualEvaluator {
         Box::new(ByteOffsets),
         Settings {
             page_size: 20,
-            command: "srs eval".into(),
+            command: "sst eval".into(),
             clusters: ClusterPlan::proposed(),
         },
     )
@@ -167,7 +167,7 @@ fn an_agent_that_works_through_the_workbook_produces_the_evaluation() {
     let tasks = tasks.borrow();
     assert_eq!(tasks.len(), 1);
     assert!(
-        tasks[0].prompt.contains("INSTRUCTIONS.md") && tasks[0].prompt.contains("srs eval submit")
+        tasks[0].prompt.contains("INSTRUCTIONS.md") && tasks[0].prompt.contains("sst eval submit")
     );
     assert!(scratch.0.join("INSTRUCTIONS.md").exists());
 }
@@ -182,15 +182,15 @@ fn unsubmitted_answers_are_kept_and_a_later_run_resumes_them_without_the_agent()
     assert!(
         error
             .message
-            .contains("finish with `srs eval submit`, then evaluate again")
+            .contains("finish with `sst eval submit`, then evaluate again")
     );
 
-    // The work happens between runs, as with `srs eval` in a terminal.
+    // The work happens between runs, as with `sst eval` in a terminal.
     let store = DirStore::new(&scratch.0);
     for line in full_session() {
         let args: Vec<String> = line.iter().map(|s| s.to_string()).collect();
         assert_eq!(
-            commands::run("srs eval", &args, &store, &mut Vec::new()).unwrap(),
+            commands::run("sst eval", &args, &store, &mut Vec::new()).unwrap(),
             Outcome::Done
         );
     }
@@ -279,7 +279,7 @@ fn with_fixed_clusters_the_agent_records_no_list_and_the_evaluation_keeps_the_fi
         Box::new(ByteOffsets),
         Settings {
             page_size: 20,
-            command: "srs eval".into(),
+            command: "sst eval".into(),
             clusters: ClusterPlan::fixed(fixed.clone(), Default::default()).unwrap(),
         },
     );
@@ -300,7 +300,7 @@ fn with_fixed_clusters_the_agent_records_no_list_and_the_evaluation_keeps_the_fi
     let args = vec!["clusters".to_string(), "Other".to_string()];
     let mut out = Vec::new();
     assert_eq!(
-        commands::run("srs eval", &args, &store, &mut out).unwrap(),
+        commands::run("sst eval", &args, &store, &mut out).unwrap(),
         Outcome::Refused
     );
     assert!(
@@ -317,7 +317,7 @@ fn evaluator_with(root: &PathBuf, clusters: ClusterPlan) -> ManualEvaluator {
         Box::new(ByteOffsets),
         Settings {
             page_size: 20,
-            command: "srs eval".into(),
+            command: "sst eval".into(),
             clusters,
         },
     )

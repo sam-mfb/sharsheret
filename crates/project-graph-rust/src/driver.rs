@@ -35,5 +35,5 @@ pub fn build_driver(toolchain: &str, target_dir: &Path) -> Result<PathBuf, Graph
             .env("RUSTFLAGS", format!("-C link-arg=-Wl,-rpath,{sysroot}/lib")),
         "building the rustc driver",
     )?;
-    Ok(target_dir.join("release").join("srs-rustc-driver"))
+    Ok(target_dir.join("release").join("sst-rustc-driver"))
 }

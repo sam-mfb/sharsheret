@@ -1,4 +1,4 @@
-//! Running `srs eval`: the manual evaluator's answer commands, for the
+//! Running `sst eval`: the manual evaluator's answer commands, for the
 //! workbook in one directory.
 
 use crate::implementations::eval_command;
@@ -9,7 +9,7 @@ use std::path::PathBuf;
 /// One answer command for one workbook.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EvalCommand {
-    /// The directory holding the workbook, as given to `srs map --workbook`.
+    /// The directory holding the workbook, as given to `sst map --workbook`.
     pub workbook: PathBuf,
     /// The command and its arguments, such as `show module:core`.
     pub arguments: Vec<String>,

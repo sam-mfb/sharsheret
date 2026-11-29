@@ -21,7 +21,7 @@ npm ci
 - **Identity.** The revision is the Git commit. When there are local changes, it is `<commit>-dirty-<hash of the changes>`. A project outside any Git repository gets `unversioned-<hash>`. The hash covers every file the collector and the compiler read: the sources, declaration files, package manifests, the tsconfig and every config it extends. The TypeScript package's own files are left out. The graph ID ends with a hash of the graph's whole contents, so two graphs with one ID hold the same evidence.
 - **Namespaces.** A `namespace` is an item of kind module, and its members are items named through it, such as `Paths.folder` or `Paths.Folder.path`; `namespace A.B {}` nests `B` in `A`. A member is exported when its namespace is and it says `export`. Ambient module declarations (`declare module "x"`) are not items.
 - **Package entry.** Each package's entry is its source entry file. That is the `source` field, else `types` or `main` when it names a TypeScript source file, else the first of `src/index.ts`, `src/index.tsx` and `index.ts` that exists. Without one, visibility is unknown. An item is exported when the entry exports it.
-- **Excluded packages.** `TypeScriptGrapher::new` takes a list of outside packages whose routes the graph leaves out, as `route-cleanup` describes. A name lies in a package when the package is the part before its `#`, as `clock` in `clock#now`. The graph records the list and how many routes and facts it removed as a coverage gap. `srs map` passes an empty list unless `--exclude` gives one.
+- **Excluded packages.** `TypeScriptGrapher::new` takes a list of outside packages whose routes the graph leaves out, as `route-cleanup` describes. A name lies in a package when the package is the part before its `#`, as `clock` in `clock#now`. The graph records the list and how many routes and facts it removed as a coverage gap. `sst map` passes an empty list unless `--exclude` gives one.
 - **Unbuilt packages.** A package's `exports` and `main` usually name built output, which a fresh checkout doesn't have. When the compiler can't resolve an import of a workspace package by its name, the collector resolves it to that package's source entry. So a project maps without being built, and with or without its dependencies installed.
 
 ## How it works
@@ -78,10 +78,10 @@ git clone https://github.com/Thinkmill/manypkg.git ~/src/manypkg
 (cd ~/src/manypkg && npm install --ignore-scripts)
 
 cargo build -p mapper
-PATH="$PWD/target/debug:$PATH" srs map ~/src/manypkg \
+PATH="$PWD/target/debug:$PATH" sst map ~/src/manypkg \
     --language typescript --target tsconfig.json --configuration tsconfig \
-    --evaluator manual --workbook ~/srs-out/manypkg/workbook --agent claude \
-    --out ~/srs-out/manypkg/map.toml --page ~/srs-out/manypkg/map.html
+    --evaluator manual --workbook ~/sst-out/manypkg/workbook --agent claude \
+    --out ~/sst-out/manypkg/map.toml --page ~/sst-out/manypkg/map.html
 ```
 
-`--agent claude` runs Claude Code in the project directory with read access and `srs eval`, so `srs` must be on `PATH`. On manypkg at 97e2ab9 the graph has 155 items, about 2,150 facts and no gaps, and the run takes about five minutes. Without Claude, leave out `--agent` and answer the workbook with `srs eval` (see the mapper README).
+`--agent claude` runs Claude Code in the project directory with read access and `sst eval`, so `sst` must be on `PATH`. On manypkg at 97e2ab9 the graph has 155 items, about 2,150 facts and no gaps, and the run takes about five minutes. Without Claude, leave out `--agent` and answer the workbook with `sst eval` (see the mapper README).

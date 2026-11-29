@@ -57,7 +57,7 @@ pub struct RunError {
 pub struct Settings {
     /// The most routes listed on one page of a piece.
     pub page_size: usize,
-    /// How the worker invokes the answer commands, such as `srs eval`.
+    /// How the worker invokes the answer commands, such as `sst eval`.
     pub command: String,
     /// Whether the clusters are fixed in advance, and each module's earlier
     /// cluster. The workbook records the fixed list for the answer commands.

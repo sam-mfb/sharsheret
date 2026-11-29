@@ -97,7 +97,7 @@ pub struct Presentation<'a> {
     /// The most routes listed on one page of a piece.
     pub page_size: usize,
     pub source: &'a dyn SourceLines,
-    /// How a reader invokes the answer commands, such as `srs eval`. With
+    /// How a reader invokes the answer commands, such as `sst eval`. With
     /// `None`, pieces hold the evidence and the request without command lines.
     pub command: Option<&'a str>,
     pub clusters: &'a ClusterPlan,

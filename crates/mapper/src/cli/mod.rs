@@ -1,4 +1,4 @@
-//! The command line: `srs <command> ...`. Each subcommand parses into one of
+//! The command line: `sst <command> ...`. Each subcommand parses into one of
 //! the program's own commands; the argument parser stays inside this module.
 
 use crate::draft::DraftCommand;
@@ -63,7 +63,7 @@ where
 
 /// Maps a project's packages and how their work reaches each other.
 #[derive(Parser)]
-#[command(name = "srs", version)]
+#[command(name = "sst", version)]
 struct Cli {
     #[command(subcommand)]
     command: CliCommand,
@@ -74,12 +74,12 @@ enum CliCommand {
     /// Analyze a project build, evaluate it and show its map.
     Map(MapArgs),
     /// Read a manual evaluation's workbook and record answers. Run
-    /// `srs eval --workbook <dir> help` for its commands.
+    /// `sst eval --workbook <dir> help` for its commands.
     Eval(EvalArgs),
     /// Work with a draft: proposed changes to a saved map, or a map made
     /// only of proposals.
     Draft(DraftArgs),
-    /// Reopen a map saved by `srs map --out`, without analysis, and write or
+    /// Reopen a map saved by `sst map --out`, without analysis, and write or
     /// serve its page.
     Show(ShowArgs),
 }
@@ -98,7 +98,7 @@ struct ShowArgs {
 
 #[derive(Args)]
 struct EvalArgs {
-    /// The workbook directory given to `srs map --workbook`.
+    /// The workbook directory given to `sst map --workbook`.
     #[arg(long)]
     workbook: PathBuf,
     /// The answer command and its arguments.
@@ -157,7 +157,7 @@ struct MapArgs {
     #[arg(long, value_enum)]
     language: LanguageArg,
     /// For Rust: where to keep the grapher's driver and build output between
-    /// runs. Without it, `<root>/target/srs`.
+    /// runs. Without it, `<root>/target/sst`.
     #[arg(long)]
     cache: Option<PathBuf>,
     /// Outside crates or packages whose routes the graph leaves out,
@@ -225,7 +225,7 @@ enum EvaluatorArg {
 }
 
 /// The Rust grapher's cache when `--cache` is not given, under the root.
-const DEFAULT_RUST_CACHE: &str = "target/srs";
+const DEFAULT_RUST_CACHE: &str = "target/sst";
 
 impl MapArgs {
     fn into_command(self, current_dir: &Path) -> Result<MapCommand, clap::Error> {

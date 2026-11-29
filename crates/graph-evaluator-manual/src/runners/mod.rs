@@ -126,9 +126,9 @@ pub struct ClaudeCode {
 }
 
 /// Arguments that let Claude Code read files and run the answer commands
-/// without asking, for a workbook whose commands are `srs eval`.
+/// without asking, for a workbook whose commands are `sst eval`.
 pub fn suggested_claude_args() -> Vec<String> {
-    ["--allowedTools", "Bash(srs eval:*)", "Read", "Grep", "Glob"]
+    ["--allowedTools", "Bash(sst eval:*)", "Read", "Grep", "Glob"]
         .into_iter()
         .map(String::from)
         .collect()

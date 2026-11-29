@@ -178,7 +178,7 @@ Each version is checked against its own form. A file that uses a field or form f
 
 ### Format 2
 
-Format 2 is format 3 without `used_by` on surface items. Format 3 added the field, and older srs builds refuse fields they do not know, so the version changed. Loading reads a format 2 file's surface items with no users. Such a map does not record its users, so the page says every item is unused by other modules until the map is built again. A format 2 file with `used_by` is refused.
+Format 2 is format 3 without `used_by` on surface items. Format 3 added the field, and older sst builds refuse fields they do not know, so the version changed. Loading reads a format 2 file's surface items with no users. Such a map does not record its users, so the page says every item is unused by other modules until the map is built again. A format 2 file with `used_by` is refused.
 
 ### Format 1
 

@@ -1,31 +1,31 @@
-//! The `srs` binary as a person runs it.
+//! The `sst` binary as a person runs it.
 
 use std::process::Command;
 
-fn srs(args: &[&str]) -> std::process::Output {
-    Command::new(env!("CARGO_BIN_EXE_srs"))
+fn sst(args: &[&str]) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_sst"))
         .args(args)
         .env_remove("ANTHROPIC_API_KEY")
         .output()
-        .expect("srs runs")
+        .expect("sst runs")
 }
 
 #[test]
 fn help_lists_the_map_command() {
-    let output = srs(&["--help"]);
+    let output = sst(&["--help"]);
     assert!(output.status.success());
     assert!(String::from_utf8_lossy(&output.stdout).contains("map"));
 }
 
 #[test]
 fn a_usage_mistake_exits_with_status_2() {
-    let output = srs(&["map"]);
+    let output = sst(&["map"]);
     assert_eq!(output.status.code(), Some(2));
 }
 
 #[test]
 fn map_without_an_api_key_stops_before_analysis() {
-    let output = srs(&[
+    let output = sst(&[
         "map",
         ".",
         "--language",
@@ -42,14 +42,14 @@ fn map_without_an_api_key_stops_before_analysis() {
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(
         String::from_utf8_lossy(&output.stderr),
-        "srs: --evaluator llm needs a Claude API key in ANTHROPIC_API_KEY\n"
+        "sst: --evaluator llm needs a Claude API key in ANTHROPIC_API_KEY\n"
     );
 }
 
 /// A fresh folder holding the example map saved as `base.toml` and `draft`
 /// as `draft.toml`.
 fn draft_folder(name: &str, draft: &str) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!("srs-draft-{}-{name}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("sst-draft-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let base = map_persist::save(&map_persist::MapDocument::Map(
@@ -66,11 +66,11 @@ const DRAFT: &str = "format = 1\nkind = \"draft\"\nbase = \"base.toml\"\n\n[modu
 fn draft_check_passes_a_sound_draft_and_fails_on_problems() {
     let dir = draft_folder("check", DRAFT);
     let draft = dir.join("draft.toml");
-    let output = srs(&["draft", "check", draft.to_str().unwrap()]);
+    let output = sst(&["draft", "check", draft.to_str().unwrap()]);
     assert!(output.status.success(), "{output:?}");
 
     std::fs::write(&draft, DRAFT.replace("unreviewed", "unknown")).unwrap();
-    let output = srs(&["draft", "check", draft.to_str().unwrap()]);
+    let output = sst(&["draft", "check", draft.to_str().unwrap()]);
     assert_eq!(output.status.code(), Some(1));
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
@@ -84,7 +84,7 @@ fn draft_check_passes_a_sound_draft_and_fails_on_problems() {
 fn draft_render_writes_the_page() {
     let dir = draft_folder("render", DRAFT);
     let out = dir.join("draft.html");
-    let output = srs(&[
+    let output = sst(&[
         "draft",
         "render",
         dir.join("draft.toml").to_str().unwrap(),
@@ -101,7 +101,7 @@ fn the_architecture_map_has_no_problems() {
         env!("CARGO_MANIFEST_DIR"),
         "/../../docs/architecture/sharsheret.toml"
     );
-    let output = srs(&["draft", "check", draft]);
+    let output = sst(&["draft", "check", draft]);
     assert!(output.status.success(), "{output:?}");
 }
 
@@ -121,7 +121,7 @@ fn show_refuses_a_saved_map_whose_parts_do_not_fit() {
     if page.exists() {
         std::fs::remove_file(&page).expect("old page removed");
     }
-    let output = srs(&[
+    let output = sst(&[
         "show",
         &saved.display().to_string(),
         "--page",
