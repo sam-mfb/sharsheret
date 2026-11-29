@@ -1,14 +1,19 @@
 # Proposed changes to sharsheret's architecture map, as a draft over the
-# analyzed map beside it (sharsheret-map.toml, produced by `srs map`).
+# analyzed map beside it (sharsheret-map.toml, produced by `sst map`).
 # It holds only what should differ from that map. Check it with
-# `srs draft check docs/architecture/sharsheret.toml`, and preview it with
-# `srs draft preview docs/architecture/sharsheret.toml`.
+# `sst draft check docs/architecture/sharsheret.toml`, and preview it with
+# `sst draft preview docs/architecture/sharsheret.toml`.
 # crates/map-persist/FORMAT.md describes the format.
 #
 # The analyzed map currently states every module's concern by its own
 # responsibility, without naming who uses it, so nothing needs restating.
 # Add proposed modules, dependencies, routes, updates or removals below.
+#
+# Refreshing the analyzed map lays this draft over it to fix the layers
+# (`sst map --draft docs/architecture/sharsheret.toml`), so their order
+# stays the same from one refresh to the next. crates/mapper/README.md
+# gives the command.
 
-format = 1
+format = 3
 kind = "draft"
 base = "sharsheret-map.toml"
