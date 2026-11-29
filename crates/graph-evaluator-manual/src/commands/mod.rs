@@ -1,6 +1,6 @@
 //! The commands an agent or a person uses to read a workbook and record
 //! answers. A program mounts them under a name of its own, such as
-//! `srs eval`, and passes the remaining arguments to [`run`].
+//! `sst eval`, and passes the remaining arguments to [`run`].
 
 mod args;
 
@@ -32,7 +32,7 @@ pub enum CommandError {
 }
 
 /// Runs one command. `command` is how the reader invokes these commands,
-/// for help text, such as `srs eval`.
+/// for help text, such as `sst eval`.
 pub fn run(
     command: &str,
     arguments: &[String],

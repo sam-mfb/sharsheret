@@ -1,5 +1,5 @@
 {
-  "name": "srs-typescript-collector",
+  "name": "sst-typescript-collector",
   "private": true,
   "type": "module",
   "description": "Reads a TypeScript project with the TypeScript checker and prints its source evidence as JSON Lines for project-graph-typescript.",

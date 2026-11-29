@@ -495,7 +495,7 @@ fn a_missing_tsconfig_is_a_graphing_error() {
 fn a_collector_without_its_dependencies_says_how_to_install_them() {
     let collector = NodeCollector {
         node: PathBuf::from("node"),
-        collector: std::env::temp_dir().join("srs-no-such-collector"),
+        collector: std::env::temp_dir().join("sst-no-such-collector"),
     };
     let grapher = TypeScriptGrapher::new(
         Box::new(collector),
@@ -541,7 +541,7 @@ fn sample_copy(name: &str) -> PathBuf {
             }
         }
     }
-    let dir = std::env::temp_dir().join(format!("srs-sample-{name}-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("sst-sample-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     copy(&sample_root(), &dir);
     dir

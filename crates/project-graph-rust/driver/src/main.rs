@@ -1,6 +1,6 @@
 //! A rustc wrapper for Cargo's `RUSTC_WORKSPACE_WRAPPER`. It compiles each
 //! workspace crate as rustc would and, once analysis is done, writes records
-//! of what the compiler resolved to a file in `SRS_RECORDS_DIR`.
+//! of what the compiler resolved to a file in `SST_RECORDS_DIR`.
 //!
 //! Function bodies are read through `rustc_public`. Items, `use` items, paths
 //! and trait impls come from the compiler's private interface, which
@@ -94,7 +94,7 @@ fn main() -> ExitCode {
         rustc_driver::catch_with_exit_code(|| rustc_driver::run_compiler(&args, &mut collector));
     match collector.failure {
         Some(message) => {
-            eprintln!("srs-rustc-driver: {message}");
+            eprintln!("sst-rustc-driver: {message}");
             ExitCode::FAILURE
         }
         None => code,

@@ -1,4 +1,4 @@
-//! The `srs` binary: parses the command line and runs the command with the
+//! The `sst` binary: parses the command line and runs the command with the
 //! installed implementations, the file system, the terminal and the network.
 
 use graph_evaluator_manual::commands::Outcome;
@@ -26,7 +26,7 @@ struct Terminal;
 
 impl MapOutputs for Terminal {
     fn note(&mut self, message: &str) {
-        eprintln!("srs: {message}");
+        eprintln!("sst: {message}");
     }
 
     fn write_file(&mut self, path: &Path, text: &str) -> std::io::Result<()> {
@@ -43,7 +43,7 @@ impl MapOutputs for Terminal {
             Err(error) => return error,
         }
         server.serve(page, &mut |error| {
-            eprintln!("srs: a connection failed: {error}");
+            eprintln!("sst: a connection failed: {error}");
         })
     }
 }
@@ -58,7 +58,7 @@ impl DraftFiles for Terminal {
     }
 
     fn note(&mut self, message: &str) {
-        eprintln!("srs: {message}");
+        eprintln!("sst: {message}");
     }
 }
 
@@ -72,7 +72,7 @@ impl PreviewSink for Shown {
 
     fn show_problems(&self, problems: Vec<String>) {
         for problem in &problems {
-            eprintln!("srs: {problem}");
+            eprintln!("sst: {problem}");
         }
         self.0.show_problems(problems);
     }
@@ -98,16 +98,16 @@ impl WatchFiles for Polling {
     }
 }
 
-/// Runs `srs draft preview` until watching fails.
+/// Runs `sst draft preview` until watching fails.
 fn preview(draft: &Path, listen: SocketAddr) -> Result<(), String> {
     let settings = Settings {
         heartbeat: PREVIEW_HEARTBEAT,
-        on_connection_error: Arc::new(|error| eprintln!("srs: a connection failed: {error}")),
+        on_connection_error: Arc::new(|error| eprintln!("sst: a connection failed: {error}")),
     };
     let preview =
         Preview::start(&listen.to_string(), settings).map_err(|error| error.to_string())?;
     eprintln!(
-        "srs: previewing {} at http://{}/",
+        "sst: previewing {} at http://{}/",
         draft.display(),
         preview.address()
     );
@@ -128,7 +128,7 @@ fn main() -> ExitCode {
     let current_dir = match std::env::current_dir() {
         Ok(dir) => dir,
         Err(error) => {
-            eprintln!("srs: cannot read the current directory: {error}");
+            eprintln!("sst: cannot read the current directory: {error}");
             return ExitCode::FAILURE;
         }
     };
@@ -152,7 +152,7 @@ fn main() -> ExitCode {
                 Ok(Outcome::Refused) => ExitCode::FAILURE,
                 Err(error) if eval::reader_left(&error) => ExitCode::SUCCESS,
                 Err(error) => {
-                    eprintln!("srs eval: {error}");
+                    eprintln!("sst eval: {error}");
                     ExitCode::from(2)
                 }
             };
@@ -175,7 +175,7 @@ fn main() -> ExitCode {
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("srs: {error}");
+            eprintln!("sst: {error}");
             ExitCode::FAILURE
         }
     }

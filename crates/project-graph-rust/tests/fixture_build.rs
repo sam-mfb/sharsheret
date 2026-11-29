@@ -11,7 +11,7 @@ use project_graph_rust::{
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-/// The toolchain's crates, left out as `srs map` leaves them out by default.
+/// The toolchain's crates, left out as `sst map` leaves them out by default.
 const EXCLUDED: [&str; 3] = ["std", "core", "alloc"];
 
 fn fixture() -> PathBuf {

@@ -1,5 +1,5 @@
-//! `srs map` on the TypeScript grapher's sample workspace with the manual
-//! evaluator, as a person runs it: the first run writes the workbook, `srs
+//! `sst map` on the TypeScript grapher's sample workspace with the manual
+//! evaluator, as a person runs it: the first run writes the workbook, `sst
 //! eval` records answers and submits them, and the second run saves the map
 //! and its page. Needs Node and `npm ci` in the TypeScript collector, like
 //! that crate's own tests.
@@ -7,11 +7,11 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-fn srs<S: AsRef<std::ffi::OsStr>>(args: &[S]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_srs"))
+fn sst<S: AsRef<std::ffi::OsStr>>(args: &[S]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_sst"))
         .args(args)
         .output()
-        .expect("srs runs")
+        .expect("sst runs")
 }
 
 fn text(bytes: &[u8]) -> String {
@@ -40,7 +40,7 @@ fn scratch(test: &str) -> PathBuf {
 /// Records a few answers in the workbook and submits them, as a person would.
 fn answer(workbook: &str) {
     let eval = |args: &[&str]| {
-        let output = srs(&[&["eval", "--workbook", workbook], args].concat());
+        let output = sst(&[&["eval", "--workbook", workbook], args].concat());
         assert!(output.status.success(), "{}", text(&output.stdout));
         text(&output.stdout)
     };
@@ -102,12 +102,12 @@ fn with_agent_wait_one_run_waits_for_the_answers() {
     let dir = scratch("wait");
     let workbook = dir.join("workbook").display().to_string();
     let out = dir.join("map.toml");
-    let child = Command::new(env!("CARGO_BIN_EXE_srs"))
+    let child = Command::new(env!("CARGO_BIN_EXE_sst"))
         .args(map_args(&workbook, &out, &["--agent", "wait"]))
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .spawn()
-        .expect("srs starts");
+        .expect("sst starts");
     // The workbook exists once the request is shown.
     let index = Path::new(&workbook).join("workbook.json");
     for _ in 0..600 {
@@ -117,7 +117,7 @@ fn with_agent_wait_one_run_waits_for_the_answers() {
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
     answer(&workbook);
-    let output = child.wait_with_output().expect("srs finishes");
+    let output = child.wait_with_output().expect("sst finishes");
     assert!(output.status.success(), "{}", text(&output.stderr));
     assert!(text(&output.stderr).contains("Waiting for the answers to be submitted"));
     assert!(out.exists());
@@ -131,14 +131,14 @@ fn a_typescript_project_is_mapped_after_its_workbook_is_answered() {
     let page = dir.join("map.html");
     let map_args = map_args(&workbook, &out, &["--page", &page.display().to_string()]);
 
-    let first = srs(&map_args);
+    let first = sst(&map_args);
     assert_eq!(first.status.code(), Some(1), "{}", text(&first.stderr));
     assert!(text(&first.stderr).contains("were not submitted"));
     assert!(!out.exists());
 
     answer(&workbook);
 
-    let second = srs(&map_args);
+    let second = sst(&map_args);
     assert!(second.status.success(), "{}", text(&second.stderr));
     let saved = std::fs::read_to_string(&out).expect("the map is saved");
     let map_persist::MapDocument::Map(map) = map_persist::load(&saved).expect("the map loads")
@@ -157,7 +157,7 @@ fn a_typescript_project_is_mapped_after_its_workbook_is_answered() {
 
     // The saved map reopens without analysis and shows the same page.
     let reopened = dir.join("reopened.html");
-    let shown = srs(&[
+    let shown = sst(&[
         "show".to_string(),
         out.display().to_string(),
         "--page".into(),
@@ -174,8 +174,8 @@ fn a_typescript_project_is_mapped_after_its_workbook_is_answered() {
 fn an_answer_the_checks_refuse_exits_with_status_1() {
     let dir = scratch("refused");
     let workbook = dir.join("workbook").display().to_string();
-    srs(&map_args(&workbook, &dir.join("map.toml"), &[]));
-    let refused = srs(&[
+    sst(&map_args(&workbook, &dir.join("map.toml"), &[]));
+    let refused = sst(&[
         "eval",
         "--workbook",
         &workbook,
@@ -194,18 +194,18 @@ fn an_answer_the_checks_refuse_exits_with_status_1() {
     ]);
     assert_eq!(refused.status.code(), Some(1), "{}", text(&refused.stdout));
     // A reader that goes away, as `| head` does, ends the command quietly.
-    let mut piped = Command::new(env!("CARGO_BIN_EXE_srs"))
+    let mut piped = Command::new(env!("CARGO_BIN_EXE_sst"))
         .args(["eval", "--workbook", &workbook, "index"])
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .spawn()
-        .expect("srs starts");
+        .expect("sst starts");
     drop(piped.stdout.take());
-    let closed = piped.wait_with_output().expect("srs finishes");
+    let closed = piped.wait_with_output().expect("sst finishes");
     assert!(closed.status.success(), "{}", text(&closed.stderr));
     assert_eq!(text(&closed.stderr), "");
 
-    let missing = srs(&[
+    let missing = sst(&[
         "eval",
         "--workbook",
         &dir.join("none").display().to_string(),

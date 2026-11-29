@@ -10,7 +10,7 @@ impl Scratch {
     pub fn new() -> Scratch {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let name = format!(
-            "srs-eval-test-{}-{}",
+            "sst-eval-test-{}-{}",
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         );

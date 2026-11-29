@@ -39,18 +39,18 @@ fn the_checked_in_map_loads_and_fits_together() {
 }
 
 #[test]
-fn srs_show_renders_the_checked_in_map() {
+fn sst_show_renders_the_checked_in_map() {
     let page = Path::new(env!("CARGO_TARGET_TMPDIR")).join("sharsheret-map.html");
     if page.exists() {
         std::fs::remove_file(&page).expect("old page removed");
     }
-    let output = Command::new(env!("CARGO_BIN_EXE_srs"))
+    let output = Command::new(env!("CARGO_BIN_EXE_sst"))
         .arg("show")
         .arg(checked_in())
         .arg("--page")
         .arg(&page)
         .output()
-        .expect("srs runs");
+        .expect("sst runs");
     assert!(
         output.status.success(),
         "{}",

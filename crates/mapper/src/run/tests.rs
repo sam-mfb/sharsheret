@@ -116,7 +116,7 @@ impl DraftFiles for Files {
     }
 
     fn write(&mut self, _path: &Path, _text: &str) -> std::io::Result<()> {
-        Err(std::io::Error::other("srs map writes no draft files"))
+        Err(std::io::Error::other("sst map writes no draft files"))
     }
 
     fn note(&mut self, _message: &str) {}

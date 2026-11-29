@@ -10,7 +10,7 @@ fn workbook() -> Workbook {
         &Presentation {
             page_size: 10,
             source: &ByteOffsets,
-            command: Some("srs eval"),
+            command: Some("sst eval"),
             clusters: &ClusterPlan::proposed(),
         },
     )
@@ -285,7 +285,7 @@ fn fixed_workbook(clusters: &[&str]) -> Workbook {
         &Presentation {
             page_size: 10,
             source: &ByteOffsets,
-            command: Some("srs eval"),
+            command: Some("sst eval"),
             clusters: &ClusterPlan::fixed(strings(clusters), BTreeMap::new()).unwrap(),
         },
     )

@@ -39,7 +39,7 @@ pub enum Language {
     },
 }
 
-/// The crates `srs map` leaves out of a Rust graph unless told otherwise:
+/// The crates `sst map` leaves out of a Rust graph unless told otherwise:
 /// the toolchain's `std`, `core` and `alloc`, and the third-party crates
 /// that shape the language in this project's principles (rule 7 of
 /// `principles/RUST.md`). Their routes say a crate uses the language, which
@@ -56,18 +56,18 @@ pub const DEFAULT_RUST_EXCLUDED: [&str; 9] = [
     "tokio-util",
 ];
 
-/// The packages `srs map` leaves out of a TypeScript graph unless told
+/// The packages `sst map` leaves out of a TypeScript graph unless told
 /// otherwise: none.
 pub const DEFAULT_TYPESCRIPT_EXCLUDED: [&str; 0] = [];
 
 /// Who judges the graph, and what they need.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EvaluatorChoice {
-    /// A person or agent, answering in a workbook with `srs eval`.
+    /// A person or agent, answering in a workbook with `sst eval`.
     Manual {
         /// The directory holding the workbook and its answers.
         workbook: PathBuf,
-        /// Who answers it while `srs map` runs.
+        /// Who answers it while `sst map` runs.
         agent: Agent,
     },
     /// A language model.
@@ -101,17 +101,17 @@ fn cluster_plan(plan: &LayerPlan) -> Result<ClusterPlan, Unavailable> {
     }
 }
 
-/// Who answers a manual evaluation's workbook while `srs map` runs.
+/// Who answers a manual evaluation's workbook while `sst map` runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Agent {
-    /// No one: `srs map` writes the workbook and stops. Run it again after
+    /// No one: `sst map` writes the workbook and stops. Run it again after
     /// the answers are submitted.
     None,
-    /// A person or an agent started by hand: `srs map` shows the request and
+    /// A person or an agent started by hand: `sst map` shows the request and
     /// waits for the submission.
     Wait,
-    /// Claude Code, run in the project directory. `srs` must be on `PATH`
-    /// so it can run `srs eval`.
+    /// Claude Code, run in the project directory. `sst` must be on `PATH`
+    /// so it can run `sst eval`.
     Claude,
 }
 
@@ -149,7 +149,7 @@ pub const WORKBOOK_PAGE_SIZE: usize = 40;
 /// letters, digits and `/._-`.
 pub fn eval_command(workbook: &Path) -> String {
     format!(
-        "srs eval --workbook {}",
+        "sst eval --workbook {}",
         shell_word(&workbook.display().to_string())
     )
 }

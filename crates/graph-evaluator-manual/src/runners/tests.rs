@@ -122,7 +122,7 @@ fn claude_code_runs_with_the_prompt_in_the_project_directory() {
     assert_eq!(program, "claude");
     assert_eq!(
         args[..2],
-        ["--allowedTools".to_string(), "Bash(srs eval:*)".to_string()]
+        ["--allowedTools".to_string(), "Bash(sst eval:*)".to_string()]
     );
     assert_eq!(
         args[args.len() - 2..],

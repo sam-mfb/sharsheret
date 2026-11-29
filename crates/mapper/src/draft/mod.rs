@@ -1,4 +1,4 @@
-//! Running `srs draft`: load a draft and its base map, lay the draft over
+//! Running `sst draft`: load a draft and its base map, lay the draft over
 //! the base, and check it, write its page, or preview it live. The work is
 //! done by map-persist, map-draft, map-web and map-preview; this module
 //! composes them. Files, the preview and the watcher are injected.
@@ -9,7 +9,7 @@ use project_map::{Draft, DraftBase, MapPart, MapProblem, ProjectMap};
 use std::path::{Path, PathBuf};
 use thiserror::Error;
 
-/// What `srs draft` should do with a draft file.
+/// What `sst draft` should do with a draft file.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DraftCommand {
     /// Report the draft's problems; fail if there are any.
@@ -24,7 +24,7 @@ pub enum DraftCommand {
     },
 }
 
-/// The files `srs draft` reads and writes, and what it tells the person
+/// The files `sst draft` reads and writes, and what it tells the person
 /// running it.
 pub trait DraftFiles {
     fn read(&self, path: &Path) -> std::io::Result<String>;
@@ -118,7 +118,7 @@ fn lay_over(
     }
 }
 
-/// `srs draft check`: reports each problem, and fails if there are any.
+/// `sst draft check`: reports each problem, and fails if there are any.
 pub fn check(draft: &Path, files: &mut dyn DraftFiles) -> Result<(), DraftError> {
     match build(draft, files).page {
         Ok(_) => {
@@ -129,7 +129,7 @@ pub fn check(draft: &Path, files: &mut dyn DraftFiles) -> Result<(), DraftError>
     }
 }
 
-/// `srs draft render`: writes the page to `out`, or reports each problem and
+/// `sst draft render`: writes the page to `out`, or reports each problem and
 /// fails.
 pub fn render(draft: &Path, out: &Path, files: &mut dyn DraftFiles) -> Result<(), DraftError> {
     match build(draft, files).page {
@@ -147,7 +147,7 @@ pub fn render(draft: &Path, out: &Path, files: &mut dyn DraftFiles) -> Result<()
     }
 }
 
-/// `srs draft preview`: builds the draft and shows the result, then waits
+/// `sst draft preview`: builds the draft and shows the result, then waits
 /// for its files to change and does it again. Returns only when watching
 /// fails.
 ///

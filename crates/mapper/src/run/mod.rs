@@ -1,4 +1,4 @@
-//! Running `srs map`: graph, evaluate, build the map, save it, then show it.
+//! Running `sst map`: graph, evaluate, build the map, save it, then show it.
 //! Side effects go through the injected implementations, files and outputs.
 
 use crate::draft::{self, DraftFiles};
@@ -13,7 +13,7 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use thiserror::Error;
 
-/// What `srs map` should map, where to save it and where to show it.
+/// What `sst map` should map, where to save it and where to show it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MapCommand {
     pub selection: BuildSelection,
@@ -30,7 +30,7 @@ pub struct MapCommand {
     pub serve: Option<SocketAddr>,
 }
 
-/// Where `srs map` gets the map's layers.
+/// Where `sst map` gets the map's layers.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LayerSource {
     /// The evaluator proposes them.
@@ -96,7 +96,7 @@ pub fn build(
     Ok(map_builder::build_map(&graph, &evaluation)?)
 }
 
-/// Runs `srs map`: builds the map, notes each problem the builder reported,
+/// Runs `sst map`: builds the map, notes each problem the builder reported,
 /// saves the map, then writes the page and serves it as the command asks.
 pub fn map(
     command: &MapCommand,

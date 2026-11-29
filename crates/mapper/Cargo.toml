@@ -1,6 +1,6 @@
 [package]
 name = "mapper"
-description = "The srs program: composes graphing, evaluation, map building, storage and display"
+description = "The sst program: composes graphing, evaluation, map building, storage and display"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -8,7 +8,7 @@ repository.workspace = true
 publish = false
 
 [[bin]]
-name = "srs"
+name = "sst"
 path = "src/main.rs"
 
 [dependencies]

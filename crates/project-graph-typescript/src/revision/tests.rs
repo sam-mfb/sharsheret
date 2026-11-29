@@ -6,7 +6,7 @@ struct Repo(PathBuf);
 
 impl Repo {
     fn new(name: &str) -> Repo {
-        let dir = std::env::temp_dir().join(format!("srs-revision-{name}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("sst-revision-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let repo = Repo(dir);
@@ -83,7 +83,7 @@ fn untracked_file_contents_count_as_changes() {
 
 #[test]
 fn a_directory_outside_git_is_not_versioned() {
-    let dir = std::env::temp_dir().join(format!("srs-revision-plain-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("sst-revision-plain-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     let result = GitRevision { git: "git".into() }.revision(&dir);

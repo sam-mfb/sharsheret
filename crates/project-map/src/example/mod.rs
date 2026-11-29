@@ -1,6 +1,6 @@
 //! A realistic `ProjectMap`, taken from sharsheret's proposed architecture,
 //! for tests and previews. It is a fixture: the project's architecture map
-//! is `docs/architecture/sharsheret-map.toml`, produced by `srs map`, with
+//! is `docs/architecture/sharsheret-map.toml`, produced by `sst map`, with
 //! planned changes in the draft `docs/architecture/sharsheret.toml`.
 //! No source was analyzed, so evidence entries describe the proposal and
 //! carry no source locations. Every part is marked observed except one

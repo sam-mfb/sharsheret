@@ -13,7 +13,7 @@ where
 #[test]
 fn map_arguments_become_a_map_command() {
     let command = parse([
-        "srs",
+        "sst",
         "map",
         "/src/project",
         "--language",
@@ -52,21 +52,21 @@ fn map_arguments_become_a_map_command() {
 
 #[test]
 fn a_missing_choice_is_a_mistake() {
-    let outcome = parse(["srs", "map", ".", "--language", "rust"]).unwrap_err();
+    let outcome = parse(["sst", "map", ".", "--language", "rust"]).unwrap_err();
     assert!(!outcome.requested);
     assert!(outcome.text.contains("--target"));
 }
 
 #[test]
 fn help_is_a_request() {
-    let outcome = parse(["srs", "--help"]).unwrap_err();
+    let outcome = parse(["sst", "--help"]).unwrap_err();
     assert!(outcome.requested);
     assert!(outcome.text.contains("map"));
 }
 
 fn map_args(extra: &[&str]) -> Vec<String> {
     let base = [
-        "srs",
+        "sst",
         "map",
         ".",
         "--language",
@@ -122,7 +122,7 @@ fn a_workbook_for_another_evaluator_is_a_mistake() {
 #[test]
 fn eval_passes_its_arguments_through_unchanged() {
     let command = parse([
-        "srs",
+        "sst",
         "eval",
         "--workbook",
         "wb",
@@ -145,7 +145,7 @@ fn eval_passes_its_arguments_through_unchanged() {
 
 #[test]
 fn an_absolute_workbook_path_is_kept() {
-    let Command::Eval(command) = parse(["srs", "eval", "--workbook", "/data/wb", "index"]).unwrap()
+    let Command::Eval(command) = parse(["sst", "eval", "--workbook", "/data/wb", "index"]).unwrap()
     else {
         panic!("an eval command")
     };
@@ -164,7 +164,7 @@ fn the_rust_cache_defaults_to_the_projects_target_directory() {
     assert_eq!(
         language(&[]),
         Language::Rust {
-            cache: "/home/someone/work/./target/srs".into(),
+            cache: "/home/someone/work/./target/sst".into(),
             excluded: rust_default(),
         }
     );
@@ -180,7 +180,7 @@ fn the_rust_cache_defaults_to_the_projects_target_directory() {
 #[test]
 fn a_cache_for_typescript_is_a_mistake() {
     let outcome = parse([
-        "srs",
+        "sst",
         "map",
         ".",
         "--language",
@@ -249,7 +249,7 @@ fn an_empty_exclude_flag_keeps_everything() {
 fn typescript_excludes_nothing_by_default_and_takes_the_flag() {
     let typescript = |extra: &[&str]| {
         let mut args = vec![
-            "srs",
+            "sst",
             "map",
             ".",
             "--language",

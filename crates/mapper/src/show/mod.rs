@@ -1,4 +1,4 @@
-//! Running `srs show`: reopens a saved map, without analysis or evaluation,
+//! Running `sst show`: reopens a saved map, without analysis or evaluation,
 //! and writes or serves its page.
 
 use crate::draft::describe_map;
@@ -12,7 +12,7 @@ use thiserror::Error;
 /// Which saved map to show, and where.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ShowCommand {
-    /// A map saved by `srs map --out`.
+    /// A map saved by `sst map --out`.
     pub map: PathBuf,
     pub page: Option<PathBuf>,
     pub serve: Option<SocketAddr>,
@@ -24,7 +24,7 @@ pub enum ShowError {
     NothingToShow,
     #[error("{path}: {error}")]
     Load { path: PathBuf, error: LoadError },
-    #[error("{0} is a draft; show it with `srs draft render` or `srs draft preview`")]
+    #[error("{0} is a draft; show it with `sst draft render` or `sst draft preview`")]
     Draft(PathBuf),
     /// The map loaded but its parts do not fit together, so it is not shown.
     #[error(

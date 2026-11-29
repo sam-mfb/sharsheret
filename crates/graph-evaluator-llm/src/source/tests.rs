@@ -50,7 +50,7 @@ fn a_range_outside_the_file_is_an_error() {
 
 #[test]
 fn project_files_reads_relative_to_the_root_and_reports_missing_files() {
-    let root = std::env::temp_dir().join(format!("srs-llm-source-{}", std::process::id()));
+    let root = std::env::temp_dir().join(format!("sst-llm-source-{}", std::process::id()));
     std::fs::create_dir_all(root.join("src")).unwrap();
     std::fs::write(root.join("src/lib.rs"), TEXT).unwrap();
     let files = ProjectFiles::new(root.clone(), 5);
