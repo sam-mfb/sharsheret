@@ -68,13 +68,22 @@ target/debug/sst map . --language rust --target mapper --configuration "default 
 
 The `mapper` package depends on every other crate, so its build covers the whole project. The default `--exclude` list applies, so routes from `std`, `serde`, `tokio` and the other crates that shape the language are left out. With `--agent claude`, Claude Code answers the workbook. With `--agent none`, answer it yourself with `sst eval` and run the command again. `tests/sharsheret_rust.rs` runs the same steps for the smaller `map-builder` package, with a few answers.
 
-`docs/architecture/sharsheret-map.toml` is the saved result of this command with `--agent claude` and `target/debug` on `PATH`, run on commit fcb3c22 with the default `--exclude` list; the map records the commit and the list in its `[source]` table. Claude Code judged all 18 modules in six clusters (evidence, graphing, evaluation, map, presentation, program), recorded the relationships between modules, and set aside the routine routes, such as derived serde code. To look at it without analysis:
+`docs/architecture/sharsheret-map.toml` is the saved result of this command with `--agent claude` and `target/debug` on `PATH`, run on commit ef4242d with the default `--exclude` list; the map records the commit and the list in its `[source]` table. That run fixed no layers, so Claude Code proposed them, top to bottom: program, evaluation, maps, graphers and foundations. It judged all 17 modules, recorded the relationships between modules, and set aside the routine routes, such as clap builder calls and derived code. One answer was then revised with `sst eval`. Two routes in `mapper` stop before the origin of the grapher and evaluator that `run::build` calls, so they are labeled as direct use of the contracts, not as injection: the trace does not show the handoff. The routes where `Installed` constructs the implementations are labeled as wiring. To look at it without analysis:
 
 ```sh
 target/debug/sst show docs/architecture/sharsheret-map.toml --serve 127.0.0.1:8080
 ```
 
-To refresh it after the code changes, run the command above again with `--out docs/architecture/sharsheret-map.toml` and an empty workbook directory. A workbook for an older commit is refused rather than reused, since its answers cite another graph. So is a workbook made with other fixed layers, or with none when this run fixes them: its answers were checked against the old layers. Start a fresh workbook directory to change the layers. `tests/checked_in_map.rs` checks that the checked-in map still loads, fits together and renders with `sst show`, so a change to the saved format or the map's rules that breaks it fails the tests.
+To refresh it after the code changes, run the command above again with `--draft docs/architecture/sharsheret.toml`, `--out docs/architecture/sharsheret-map.toml` and an empty workbook directory. `--draft` takes the layers from the draft laid over the current map, so every refresh keeps the same layer order and shows each module's earlier layer as a hint:
+
+```sh
+target/debug/sst map . --language rust --target mapper --configuration "default features" \
+    --evaluator manual --workbook target/sst-self/workbook --agent claude \
+    --draft docs/architecture/sharsheret.toml \
+    --out docs/architecture/sharsheret-map.toml --page target/sst-self/map.html
+```
+
+A workbook for an older commit is refused rather than reused, since its answers cite another graph. So is a workbook made with other fixed layers, or with none when this run fixes them: its answers were checked against the old layers. Start a fresh workbook directory to change the layers. `tests/checked_in_map.rs` checks that the checked-in map still loads, fits together and renders with `sst show`, so a change to the saved format or the map's rules that breaks it fails the tests.
 
 ## Example: the TypeScript sample
 
