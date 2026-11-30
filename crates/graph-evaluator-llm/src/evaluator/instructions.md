@@ -21,7 +21,7 @@ Your job is to interpret this evidence, not to repeat it. You will be asked abou
    - adapted-injection: a module adapts one dependency to the contract another expects. Show which method the consumer uses and what that method does with the adapted dependency.
    - incidental: a use beside the module's concern, such as logging.
    - other: none of these fits; name it in other_kind.
-   One route can carry several relationships, and one relationship can draw on several routes, including routes from other pieces when you know their handles. Two routes between the same modules can mean different things. A route can carry no relationship: list it in set_aside with the reason rather than force one.
+   One route can carry several relationships, and one relationship can draw on several routes, including routes from other pieces when you know their handles. Two routes between the same modules can mean different things. A route can carry no relationship: list it in set_aside with the reason rather than force one. Do not also cite a set-aside route in a relationship. The map preserves these reasons and distinguishes set-aside routes from unreviewed routes.
 
 Every judgment and relationship cites its evidence by handle, exactly as written in the piece: route:<id>, fact:<id> or item:<id>. Cite only handles you have seen. Module handles (module:<id>) name modules but are not evidence. In each reason, say how the cited evidence bears on the conclusion. Distinguish what the evidence establishes from what is only possible, and do not fill a gap in a route with confidence: a missing handoff stays missing.
 

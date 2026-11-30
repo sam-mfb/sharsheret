@@ -60,7 +60,7 @@ $eval clusters mapping               # name every cluster you used, top to botto
 $eval submit
 ```
 
-You don't have to answer everything: modules and routes you leave alone stay on the map as unreviewed. Run the same `sst map` command again. It resumes the workbook, builds the map, and writes the page.
+You don't have to answer everything: modules and routes you leave alone stay on the map as unreviewed. Use `sst eval skip-route` or `skip-rest` with a reason for routine routes you considered and set aside. The map labels them “set aside”, keeps the reason, and counts them separately from unreviewed routes. Routes sharing a reason appear together in folded lists. Run the same `sst map` command again. It resumes the workbook, builds the map, and writes the page.
 
 To have Claude Code answer instead, add `--agent claude` and put `sst` on your `PATH` (`PATH="$PWD/target/debug:$PATH"`). It answers the whole workbook in one run of a few minutes. That is how `docs/architecture/sharsheret-map.toml` was made.
 

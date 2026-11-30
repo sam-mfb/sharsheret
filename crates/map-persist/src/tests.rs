@@ -751,3 +751,18 @@ fn used_by_is_refused_before_format_3_and_when_a_module_repeats_or_owns_the_item
     );
     assert_eq!(error.position, position(12, 23));
 }
+
+#[test]
+fn an_observed_set_aside_route_round_trips_in_the_existing_format() {
+    let mut map = project_map::example::sharsheret();
+    let route = map.routes.values_mut().next().unwrap();
+    route.description = Review::Deferred {
+        reason: "Only the declared dependency remains.".into(),
+    };
+    route.status = Status::Observed;
+    let document = MapDocument::Map(map);
+    let text = save(&document);
+    assert!(text.contains("state = \"deferred\""));
+    assert!(text.contains("Only the declared dependency remains."));
+    round_trip(document);
+}

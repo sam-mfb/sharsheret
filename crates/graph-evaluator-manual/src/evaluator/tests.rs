@@ -138,6 +138,10 @@ fn an_agent_that_works_through_the_workbook_produces_the_evaluation() {
         .evaluate(&fixture::graph())
         .unwrap();
 
+    assert_eq!(
+        evaluation.set_aside[&project_graph::RouteId("r-write".into())],
+        "A direct file write; no architecture."
+    );
     assert_eq!(evaluation.graph, GraphId("fixture@1".into()));
     assert!(matches!(
         &evaluation.modules[&ModuleId("disk".into())],

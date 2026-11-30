@@ -13,7 +13,9 @@
 //! no arrow shown are listed as other uses. Each route lists its hops with
 //! their evidence, whether each hop is established or only possible, and
 //! where an incomplete trace stopped.
-//! Unreviewed and deferred subjects stay on the map, marked as such.
+//! Unreviewed and deferred subjects stay on the map, marked as such. Deferred
+//! routes are labeled "set aside" with their reasons, grouped by reason in
+//! folded lists. Route totals separate judged, set-aside and unreviewed routes.
 
 mod view;
 

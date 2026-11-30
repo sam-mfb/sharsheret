@@ -14,6 +14,10 @@
 //!   cites, when every hop of that route between two modules travels along
 //!   that one dependency.
 //!
+//! A set-aside route becomes `Review::Deferred` with its reason. If a
+//! relationship also cites it, the relationship wins. Setting aside a route
+//! does not review its hops or dependencies.
+//!
 //! When several relationships apply to one subject, the first in the
 //! evaluation's order gives the role and the rest give other roles.
 //! A hop has a single role, so only the first relationship citing one of its

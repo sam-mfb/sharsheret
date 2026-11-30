@@ -370,6 +370,10 @@ fn a_route_can_be_set_aside_instead_of_related() {
     });
     let log = RecordedLog::default();
     let evaluation = evaluate(&model, &log).unwrap();
+    assert_eq!(
+        evaluation.set_aside[&project_graph::RouteId("r-write".into())],
+        "A plain file write."
+    );
     assert_eq!(evaluation.relationships.len(), 2);
 }
 

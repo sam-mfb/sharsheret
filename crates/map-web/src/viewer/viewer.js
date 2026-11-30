@@ -1032,9 +1032,9 @@
 
   // ---- Review and evidence ----
 
-  const REVIEW_WORDS = { judged: "Judged", deferred: "Deferred", unreviewed: "Unreviewed" };
+  const REVIEW_WORDS = { judged: "Judged", deferred: "Deferred", set_aside: "Set aside", unreviewed: "Unreviewed" };
   function reviewWords(review) {
-    return review.status === "deferred" ? `Deferred: ${review.reason}` : REVIEW_WORDS[review.status];
+    return ["deferred", "set_aside"].includes(review.status) ? `${REVIEW_WORDS[review.status]}: ${review.reason}` : REVIEW_WORDS[review.status];
   }
   // An arrow's or route's roles in words, naming any role the reviewer named.
   // `words` is ROLES for an arrow's captions, ROLE_NAMES for a route.
@@ -1068,7 +1068,7 @@
   // A review: its decision, its reason, and the evidence it cites.
   function reviewBody(review) {
     if (review.status === "unreviewed") return el("p", { class: "empty" }, "No reviewer has judged this yet.");
-    if (review.status === "deferred") return el("p", {}, el("strong", {}, "Deferred. "), review.reason);
+    if (["deferred", "set_aside"].includes(review.status)) return el("p", {}, el("strong", {}, `${REVIEW_WORDS[review.status]}. `), review.reason);
     // Source evidence first, then the proposal notes as the rationale.
     const cited = [[review.primary, "primary"], ...review.supporting.map((id) => [id, null])];
     const isNote = ([id]) => (graph.evidence[id] || {}).kind === "proposal";
@@ -1122,7 +1122,23 @@
   function moduleLink(n) {
     return el("button",{class:"crate-link",type:"button",onclick:()=>select(n)},n);
   }
-  function routeList(routes) {
+  function routeSummary(routes, counts = null) {
+    const count = status => counts ? counts[status] : routes.filter(r => r.review.status === status).length;
+    return `${count("judged")} judged, ${count("set_aside")} set aside, ${count("unreviewed")} unreviewed`;
+  }
+  function routeList(routes, grouped = true) {
+    if (grouped) {
+      const reasons = new Map();
+      for (const r of routes.filter(r => r.review.status === "set_aside")) {
+        const reason = r.review.reason || "";
+        if (!reasons.has(reason)) reasons.set(reason, []);
+        reasons.get(reason).push(r);
+      }
+      return el("div", {}, el("p", {class:"muted"}, routeSummary(routes)),
+        routeList(routes.filter(r => r.review.status !== "set_aside"), false),
+        [...reasons].map(([reason, rs]) => el("details", {class:"route-detail", ...(rs.some(r => r.id === state.route) ? {open:""} : {})},
+          el("summary", {}, `${plural(rs.length, "route")} set aside: ${reason}`), routeList(rs, false))));
+    }
     // A route's details opened here are kept in the address.
     const toggled=(r)=>(ev)=>{ if(ev.target.open) state.route=r.id; else if(state.route===r.id) state.route=null; writeHash(); };
     return el("ul",{class:"flows"},routes.map(r=>el("li",{class:r.id===state.route?"current-route":"","data-route":r.id},
@@ -1156,6 +1172,7 @@
             el("li",{},el("strong",{},"Configuration. "),graph.meta.source.configuration),
             el("li",{},el("strong",{},"Graph. "),el("span",{class:"mono"},graph.meta.source.graph_id))]
           :el("li",{},"Draft: no source analyzed.")),
+        el("p",{},`Routes: ${routeSummary(graph.routes, source.route_counts[state.show])}.`),
         open.length?el("p",{},"Awaiting review: ",open.map(([s,k],i)=>[i?", ":"",`${k} ${REVIEW_WORDS[s].toLowerCase()}`]),"."):null,
         proposalCounts(),
         el("ul",{class:"overview"},concerns.layers.map(l=>el("li",{},el("strong",{},l.title+". "),
@@ -1202,6 +1219,7 @@
       c.concern?el("p",{},c.concern):null, section("surface","Surface",c.surface.length,surface,null,false,`${surfaceUsed} used by other modules`),
       section("review",c.status==="addition"?"Proposed review":"Review",1,()=>reviewBody(codeReview(c))),
       c.status==="update"?section("update","Proposed update",1,()=>updateBody(c),null,true):null,
+      el("p",{class:"muted"},`Routes: ${routeSummary(routes)}.`),
       section("wiring","Routes",longer.length,()=>routeList(longer),"Routes of more than one hop",holdsRoute(longer)),
       section("includes","Depends on",includes.length,()=>neighbors(includes,"to"),null,holdsRoute(includes.flatMap(usesOf))),
       section("included-in","Used by",users.length,()=>neighbors(users,"from"),null,holdsRoute(users.flatMap(usesOf))),

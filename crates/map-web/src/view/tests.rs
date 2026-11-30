@@ -352,7 +352,7 @@ fn a_deferred_route_keeps_its_possible_hop_external_point_and_stop() {
     assert!(!route.end.reached);
     assert_eq!(route.end.at, ["fact"]);
     assert_eq!(route.end.reason.as_deref(), Some("Unknown receiver."));
-    assert_eq!(route.review.status, "deferred");
+    assert_eq!(route.review.status, "set_aside");
     assert_eq!(route.review.reason.as_deref(), Some("Needs the receiver."));
 }
 
@@ -627,4 +627,88 @@ fn an_arrow_lists_the_one_hop_routes_that_travel_along_it() {
             .all(|e| e.routes.is_empty())
     );
     assert_eq!(view.routes.len(), 4, "every route stays in the view");
+}
+
+#[test]
+fn route_counts_separate_set_aside_from_unreviewed_in_each_view() {
+    let mut map = mixed_map();
+    map.routes = BTreeMap::from([
+        (
+            RouteId("set-aside".into()),
+            route_through(
+                &["b"],
+                Review::Deferred {
+                    reason: "Routine.".into(),
+                },
+            ),
+        ),
+        (
+            RouteId("unreviewed".into()),
+            route_through(&["b"], Review::Unreviewed),
+        ),
+        (
+            RouteId("judged".into()),
+            route_through(&["b"], judged_route(UseRole::DirectUse)),
+        ),
+    ]);
+    map.routes
+        .get_mut(&RouteId("unreviewed".into()))
+        .unwrap()
+        .status = Status::ProposedUpdate {
+        proposed: Review::Deferred {
+            reason: "Routine too.".into(),
+        },
+    };
+    let data = serde_json::to_value(view(&map)).unwrap();
+    assert_eq!(
+        data["route_counts"]["current"],
+        serde_json::json!({"judged":1,"set_aside":1,"unreviewed":1})
+    );
+    for show in ["planned", "changes"] {
+        assert_eq!(
+            data["route_counts"][show],
+            serde_json::json!({"judged":1,"set_aside":2,"unreviewed":0})
+        );
+    }
+    let updated = data["routes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["id"] == "unreviewed")
+        .unwrap();
+    assert_eq!(updated["update"]["review"]["status"], "set_aside");
+    assert_eq!(updated["update"]["review"]["reason"], "Routine too.");
+    map.routes
+        .get_mut(&RouteId("set-aside".into()))
+        .unwrap()
+        .status = Status::ProposedRemoval;
+    map.routes
+        .get_mut(&RouteId("judged".into()))
+        .unwrap()
+        .status = Status::ProposedAddition;
+    let counts = view(&map).route_counts;
+    assert_eq!(
+        (
+            counts.current.judged,
+            counts.current.set_aside,
+            counts.current.unreviewed
+        ),
+        (0, 1, 1)
+    );
+    assert_eq!(
+        (
+            counts.planned.judged,
+            counts.planned.set_aside,
+            counts.planned.unreviewed
+        ),
+        (1, 1, 0)
+    );
+    assert_eq!(
+        (
+            counts.changes.judged,
+            counts.changes.set_aside,
+            counts.changes.unreviewed
+        ),
+        (1, 2, 0)
+    );
 }

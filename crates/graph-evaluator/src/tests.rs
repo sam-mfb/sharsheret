@@ -112,6 +112,7 @@ fn evaluation_is_scoped_to_one_snapshot_and_interprets_one_of_two_routes() {
         );
     }
     let evaluation = GraphEvaluation {
+        set_aside: BTreeMap::new(),
         graph: graph.id.clone(),
         clusters: Clusters::empty(),
         modules: BTreeMap::new(),

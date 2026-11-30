@@ -7,13 +7,14 @@
 //!
 //! A module the evaluation does not mention is unreviewed. An explicit
 //! deferral records that it was considered and why it remains undecided.
-//! How an evaluator records what it considered and set aside is its own
-//! concern.
+//! Routes considered and set aside as carrying no relationship record their
+//! reasons in `GraphEvaluation::set_aside`. A route should not be both cited
+//! by a relationship and set aside.
 
 mod clusters;
 
 pub use clusters::{Clusters, DuplicateCluster};
-use project_graph::{GraphId, GraphRef, ModuleId, ProjectGraph};
+use project_graph::{GraphId, GraphRef, ModuleId, ProjectGraph, RouteId};
 use std::collections::BTreeMap;
 use thiserror::Error;
 
@@ -37,6 +38,9 @@ pub struct GraphEvaluation {
     /// Relationships found in the graph's evidence. A route can carry several
     /// relationships or none.
     pub relationships: Vec<Relationship>,
+    /// Routes considered and set aside as carrying no relationship, with reasons.
+    /// A route should not also be cited by a relationship.
+    pub set_aside: BTreeMap<RouteId, String>,
 }
 
 /// Names one of the evaluation's clusters.

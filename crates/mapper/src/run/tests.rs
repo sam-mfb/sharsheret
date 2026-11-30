@@ -34,6 +34,7 @@ fn graph() -> ProjectGraph {
 
 fn evaluation() -> GraphEvaluation {
     GraphEvaluation {
+        set_aside: BTreeMap::new(),
         graph: GraphId("sample@1".into()),
         clusters: Clusters::empty(),
         modules: BTreeMap::from([(

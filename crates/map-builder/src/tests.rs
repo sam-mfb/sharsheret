@@ -270,6 +270,7 @@ fn evaluation() -> GraphEvaluation {
         evidence,
     };
     GraphEvaluation {
+        set_aside: BTreeMap::new(),
         graph: GraphId("app@abc123".into()),
         clusters: Clusters::new(vec![program.clone(), ClusterName("Core".into())]).unwrap(),
         modules: BTreeMap::from([
@@ -944,5 +945,46 @@ fn a_stopped_end_cites_every_place_its_uses_stopped() {
             at: vec![cite("fact:call"), cite("fact:log")],
             reason: "the receiver was not traced".into(),
         }
+    );
+}
+
+#[test]
+fn set_aside_routes_keep_their_reasons_and_relationships_take_precedence() {
+    let graph = graph();
+    let mut evaluation = evaluation();
+    evaluation.set_aside = graph
+        .routes
+        .keys()
+        .map(|id| (id.clone(), format!("Routine {}", id.0)))
+        .collect();
+    let built = build_map(&graph, &evaluation).unwrap();
+    for (id, route) in &built.map.routes {
+        if id.0 == "inject" {
+            assert!(matches!(route.description, Review::Judged { .. }));
+        } else {
+            assert_eq!(
+                route.description,
+                Review::Deferred {
+                    reason: format!("Routine {}", id.0)
+                }
+            );
+        }
+    }
+    // Setting routes aside gives no judgments to their hops or dependencies.
+    evaluation.relationships.clear();
+    let built = build_map(&graph, &evaluation).unwrap();
+    assert!(
+        built
+            .map
+            .routes
+            .values()
+            .all(|r| r.hops.iter().all(|h| h.role.is_none()))
+    );
+    assert!(
+        built
+            .map
+            .dependencies
+            .values()
+            .all(|d| d.description == Review::Unreviewed)
     );
 }

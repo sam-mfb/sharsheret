@@ -194,7 +194,15 @@ pub fn assemble(workbook: &Workbook, answers: &Answers) -> Result<Assembled, Vec
         .expect("the review rejects duplicate clusters");
     let mut modules = BTreeMap::new();
     let mut relationships = Vec::new();
+    let mut set_aside = BTreeMap::new();
     for piece in answers.values() {
+        for (route, reason) in &piece.set_aside {
+            let Handle::Route(id) = Handle::parse(route).expect("the review checks route handles")
+            else {
+                unreachable!("the workbook holds only route handles");
+            };
+            set_aside.insert(id, reason.clone());
+        }
         for (module, answer) in &piece.modules {
             let decision = match answer {
                 ModuleAnswer::Judged {
@@ -233,6 +241,7 @@ pub fn assemble(workbook: &Workbook, answers: &Answers) -> Result<Assembled, Vec
             clusters,
             modules,
             relationships,
+            set_aside,
         },
         warnings: review.warnings,
     })
