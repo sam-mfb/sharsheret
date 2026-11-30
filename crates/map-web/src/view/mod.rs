@@ -758,8 +758,8 @@ fn status_slug<D>(status: &Status<D>) -> &'static str {
 /// passes the implementation or value to the module that receives it, which
 /// is `from` to `to`. So an implementation's arrows follow it: implementer,
 /// then the module that wires it, then each module it is injected into.
-/// Each is a separate claim about where something goes, and the delivery
-/// lines follow them one at a time, so none shares a head with another role.
+/// Each is a separate claim about where something goes, and a traced route
+/// lights them one at a time, so none shares a head with another role.
 pub fn arrows(from: &str, to: &str, roles: &[String]) -> Vec<Arrow> {
     let moves = |role: &String| MOVING_ROLES.contains(&role.as_str());
     let uses: Vec<String> = roles.iter().filter(|r| !moves(r)).cloned().collect();

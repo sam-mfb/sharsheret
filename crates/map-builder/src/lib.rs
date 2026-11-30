@@ -19,6 +19,13 @@
 //! does not review its hops or dependencies. A set-aside route ID absent from
 //! the graph is reported in `MapBuild::problems`.
 //!
+//! A dependency's roles also include the roles of the judged routes that
+//! travel along it, when they say an implementation or value moves along it:
+//! wires for the step where a module takes an implementation from its
+//! implementer, and full injection, adapted injection or supplies input for a
+//! step where a module passes it on. So every injection step of a judged
+//! route has an arrow of its own on the map.
+//!
 //! When several relationships apply to one subject, the first in the
 //! evaluation's order gives the role and the rest give other roles.
 //! A hop has a single role, so only the first relationship citing one of its
@@ -53,6 +60,7 @@ mod dependencies;
 mod modules;
 mod points;
 mod reviews;
+mod route_roles;
 mod routes;
 
 use citations::Citations;

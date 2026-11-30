@@ -690,6 +690,31 @@ fn relationships_review_the_routes_hops_and_dependencies_they_cite() {
 }
 
 #[test]
+fn an_injection_judged_on_its_route_alone_gives_each_step_s_dependency_its_role() {
+    let mut evaluation = evaluation();
+    evaluation.relationships = vec![relationship(
+        RelationshipKind::FullInjection,
+        "app takes the saver from store and passes it into port whole",
+        vec![route_ref("inject")],
+    )];
+    let map = build_map(&graph(), &evaluation).unwrap().map;
+    let role = |from: &str, to: &str| match &map.dependencies[&dependency(from, to)].description {
+        Review::Judged {
+            judgment, primary, ..
+        } => (judgment.role.clone(), primary.clone()),
+        other => panic!("{from} -> {to} is not judged: {other:?}"),
+    };
+    // The step into app takes the implementation from store: wires. The step
+    // from app into port passes it on: the route's full injection.
+    assert_eq!(role("app", "store"), (UseRole::Wires, cite("route:inject")));
+    assert_eq!(
+        role("app", "port"),
+        (UseRole::FullInjection, cite("route:inject"))
+    );
+    assert_eq!(map.problems(), vec![]);
+}
+
+#[test]
 fn several_relationships_on_one_subject_combine_in_evaluation_order() {
     let mut evaluation = evaluation();
     evaluation.relationships.push(relationship(

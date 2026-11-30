@@ -80,7 +80,7 @@
     // every proposal marked).
     show: "changes",
     // The crates whose checkbox is ticked, by name: they light up their
-    // arrows, neighbours and delivery lines. `selected` is the crate the
+    // arrows, neighbours and traced routes. `selected` is the crate the
     // panel shows; clicking a box sets it and highlights nothing. Both are
     // kept by name whatever the filters draw, and the map is drawn from them.
     checked: new Set(),
@@ -156,12 +156,12 @@
   const crateKind = (name) => concernOf(name).kind || "";
   const kindShown = (name) => !state.hiddenKinds.has(crateKind(name));
   // A crate in a hidden layer keeps its place and is drawn faded, and
-  // still opens its panel; no arrow or delivery line goes to or from it.
+  // still opens its panel; no arrow goes to or from it.
   const crateLayer = (name) => concernOf(name).layer || "";
   const layerShown = (name) => !state.hiddenLayers.has(crateLayer(name));
   const drawnCrate = (name) => kindShown(name) && statusShown(concernOf(name).status);
   // A program hidden by the eye on its box is faded like a hidden layer's
-  // crates, with no arrow or delivery line from it.
+  // crates, with no arrow from it.
   const programShown = (name) => !state.hiddenPrograms.has(name);
   const visibleCrate = (name) => drawnCrate(name) && layerShown(name) && programShown(name);
   const shownRoles = (e) => e.roles.filter((r) => !state.hiddenRoles.has(r));
@@ -358,7 +358,6 @@
         el("span", { class: `key-item kind-${kindSlug(k.id)}`, title: k.about }, el("span", { class: "kind-key" }), k.title))),
       el("span", {}, el("strong", {}, "Roles: "), usedRoles().map((role) => [role, ROLE_NAMES[role]]).map(([role, words]) =>
         el("span", { class: "key-item", title: ROLE_ABOUT[role] }, el("span", { class: `role-key role-${role}` }), words))),
-      el("span", { class:"key-item" }, el("span",{class:"route-key"}), "Injected implementation"),
       hasProposals && state.show === "changes" ? el("span", {}, el("strong", {}, "Proposals: "),
         ["addition", "update", "removal"].map((status) => el("span", { class: "key-item", title: STATUS_WORDS[status] },
           el("span", { class: `status-key status-${status}` }), STATUS_TAGS[status]))) : "",
@@ -474,10 +473,6 @@
       view.hitNodes.push({ edge: e, hit });
     }
 
-    // Where injected implementations go, drawn on demand (paintDeliveries), under the
-    // boxes.
-    view.deliveryLayer = svg("g", { class: "deliveries" });
-    root.append(view.deliveryLayer);
     view.nodes = new Map();
     const nodeLayer = svg("g");
     for (const [name, p] of view.position) {
@@ -525,9 +520,9 @@
         }
       }
     }
-    // The delivery lines' slot names, above the boxes so none is hidden.
-    view.deliveryLabels = svg("g", { class: "delivery-labels" });
-    root.append(view.deliveryLabels);
+    // The names of what a traced route carries, above the boxes so none is hidden.
+    view.traceLabels = svg("g", { class: "trace-labels" });
+    root.append(view.traceLabels);
     // Each layer name's focus and hover box fits its text.
     for (const [box, label] of view.bandToggles || []) box.setAttribute("width", label.getBBox().width + 31);
     paint();
@@ -648,7 +643,7 @@
 
   // Every drawn arrow's two ends: each face's arrows spread along it.
   // Returns a map from the edge to [its head, its tail],
-  // each with `lead`, and keeps each face's points for the delivery lines.
+  // each with `lead`.
   function placeArrowEnds(edges) {
     const byFace = new Map();
     const add = (name, face, end) => {
@@ -668,7 +663,6 @@
       placed.set(e, { f, head, tail, target, source });
     }
     for (const { face, ends } of byFace.values()) spreadOn(face, ends);
-    view.faceArrows = new Map([...byFace].map(([key, v]) => [key, v.ends.map((x) => x.t).sort((a, b) => a - b)]));
     const out = new Map();
     for (const [e, { f, head, tail, target, source }] of placed) {
       const ends = joinEnds(pointOn(target, f.fa, head.t), pointOn(source, f.fb, tail.t), f.arc);
@@ -676,45 +670,6 @@
       out.set(e, ends);
     }
     return out;
-  }
-
-  // The delivery lines' ends: on each face, in the spaces between the
-  // arrows' ends there, in the order of their other ends; on a face with
-  // no arrows, spread as arrows are.
-  function placeDeliveryEnds(lines) {
-    const byFace = new Map();
-    const placed = [];
-    for (const line of lines) {
-      const f = facesOf(line.from, line.to);
-      if (!f) continue;
-      const a = { order: orderOf(f.fa, line.to), run: 0 };
-      const b = { order: orderOf(f.fb, line.from), run: 0 };
-      for (const [name, face, end] of [[line.from, f.fa, a], [line.to, f.fb, b]]) {
-        const key = `${name}|${face}`;
-        if (!byFace.has(key)) byFace.set(key, { face, ends: [] });
-        byFace.get(key).ends.push(end);
-      }
-      placed.push({ line, f, a, b });
-    }
-    for (const [key, { face, ends }] of byFace) {
-      // Each point once: arrows sharing a point leave no space between them.
-      const arrows = [...new Set((view.faceArrows && view.faceArrows.get(key)) || [])];
-      if (!arrows.length) { spreadOn(face, ends); continue; }
-      const len = faceLength(face);
-      const bounds = [MARGIN[face] / len, ...arrows, 1 - MARGIN[face] / len];
-      const spaces = bounds.slice(1).map((t, i) => (t + bounds[i]) / 2);
-      // In order: one space each while they fit, sharing points, on shared
-      // stems as arrows do, when they do not.
-      ends.sort((x, y) => x.order - y.order);
-      ends.forEach((e, i) => {
-        const pick = ends.length >= spaces.length ? Math.floor((i * spaces.length) / ends.length)
-          : Math.round(((i + 0.5) * spaces.length) / ends.length - 0.5);
-        e.t = spaces[Math.min(spaces.length - 1, pick)];
-      });
-    }
-    return placed.map(({ line, f, a, b }) => ({
-      line, ends: joinEnds(pointOn(line.from, f.fa, a.t), pointOn(line.to, f.fb, b.t), f.arc),
-    }));
   }
 
   // One arrowhead per role: a filled arrow for uses, a hollow triangle for
@@ -876,7 +831,7 @@
       const pick = node.querySelector(".pick");
       if (pick) pick.setAttribute("aria-checked", focus.has(name) ? "true" : "false");
     }
-    paintDeliveries();
+    paintTraces();
   }
 
   // A route's project modules, origin first; an injection has at least three:
@@ -884,36 +839,32 @@
   // the implementation from the supplier, and the modules it is then
   // injected into, one after another.
   function routeNames(r) { return r.modules; }
-  const supplierOf = (r) => r.modules[0];
-  const programOf = (r) => r.modules[1];
-  function paintDeliveries() {
-    const layer = view.deliveryLayer, labelLayer = view.deliveryLabels;
-    layer.replaceChildren(); labelLayer.replaceChildren();
+  // Lights the real wires and injection arrows of each injection route
+  // through a ticked module, each labeled with what it carries.
+  function paintTraces() {
+    const labelLayer = view.traceLabels;
+    labelLayer.replaceChildren();
     for (const {path} of view.edgeNodes) path.classList.remove("route-hop");
-    const strokeOf = (from, to, role) => view.edgeNodes.find(({edge, path}) =>
-      edge.from === from && edge.to === to && path.classList.contains("role-" + role));
-    const lit = (stroke) => { stroke.path.classList.remove("faint"); stroke.path.classList.add("route-hop"); };
-    const active = new Map();
+    // A step runs sender to receiver; its arrow's edge runs from the module
+    // whose code uses the other, so look both ways.
+    const strokeOf = (a, b, role) => view.edgeNodes.find(({edge, path}) =>
+      ((edge.from === a && edge.to === b) || (edge.from === b && edge.to === a)) && path.classList.contains("role-" + role));
+    const lit = new Map();
     for (const route of graph.routes) {
-      // Other routes are described in the panel. Only injections add lines to the graph.
+      // Other routes are described in the panel.
       if (!route.injection || !statusShown(route.status)) continue;
       const names = routeNames(route);
       if (!names.some(n=>state.checked.has(n)) || !names.every(visibleCrate)) continue;
-      if (state.hiddenRoles.has(route.first_role)) continue;
-      // The first hop: the program takes the implementation from the supplier.
-      const hop = strokeOf(programOf(route), supplierOf(route), route.first_role);
-      if (!hop) continue;
-      lit(hop);
+      const strokes = Traces.shownSteps(route, state.hiddenRoles)
+        .map(({from, to, role}) => strokeOf(from, to, role)).filter(Boolean);
+      if (!strokes.length) continue;
       for (const n of names) view.nodes.get(n).classList.remove("dim");
-      // Each later step is an injection from one module into the next. An
-      // injection arrow already drawn there is lit; otherwise a delivery
-      // line stands in for it. Steps of a hidden role show neither.
-      const steps = Deliveries.injectionSteps(route, state.hiddenRoles, (from, to, role) => Boolean(strokeOf(from, to, role)));
-      for (const { from, to, role } of steps.lit) lit(strokeOf(from, to, role));
-      for (const { from, to, role } of steps.lines) {
-        const leg = from + ">" + to + ">" + role;
-        if (!active.has(leg)) active.set(leg,{from, to, role, routes:[]});
-        active.get(leg).routes.push(route);
+      for (const stroke of strokes) {
+        stroke.path.classList.remove("faint"); stroke.path.classList.add("route-hop");
+        if (!lit.has(stroke.path)) lit.set(stroke.path, { edge: stroke.edge, carries: [], routes: [] });
+        const entry = lit.get(stroke.path);
+        if (!entry.carries.includes(route.carry)) entry.carries.push(route.carry);
+        entry.routes.push(route);
       }
     }
     const LABEL_CLEAR = 5;
@@ -931,7 +882,7 @@
     // it sits mid-line on a backing of the page's colour, so it reads
     // over the box.
     const labelOn = (path, from, to, words, extra, tip) => {
-      const label = svg("text", { class: "delivery-label" + extra, "data-from": from, "data-to": to });
+      const label = svg("text", { class: "trace-label" + extra, "data-from": from, "data-to": to });
       label.textContent = words;
       label.addEventListener("mousemove", tip);
       label.addEventListener("mouseleave", hideTip);
@@ -954,18 +905,13 @@
       const r = free ? at(...free) : at(0.5, 0);
       placed.push(r);
       if (!free) {
-        const back = svg("rect", { class: "delivery-label-back", x: r.x, y: r.y, width: r.w, height: r.h, rx: 3 });
+        const back = svg("rect", { class: "trace-label-back", x: r.x, y: r.y, width: r.w, height: r.h, rx: 3 });
         labelLayer.insertBefore(back, label);
       }
     };
 
-    for (const {line,ends:[a,b]} of placeDeliveryEnds([...active.values()])) {
-      const r=line.routes[0];
-      const path=svg("path",{d:edgePath(a,b),class:`delivery delivery-${line.role}`,"data-from":line.from,"data-to":line.to,"marker-end":`url(#head-${line.role})`});
-      path.addEventListener("mousemove",ev=>showRouteTip(ev,line.routes));
-      path.addEventListener("mouseleave",hideTip);
-      layer.append(path);
-      labelOn(path,line.from,line.to,r.carry,"",ev=>showRouteTip(ev,line.routes));
+    for (const [path, { edge, carries, routes }] of lit) {
+      labelOn(path, edge.from, edge.to, carries.join(", "), "", (ev) => showRouteTip(ev, routes));
     }
   }
   function tooltip(ev, ...content) {

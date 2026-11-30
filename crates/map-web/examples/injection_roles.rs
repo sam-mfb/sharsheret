@@ -6,8 +6,8 @@
 //! `kkt-identity-keymode` implements `kkt-identity`'s contract, `kashkeshet`
 //! wires it and injects it in full into `kkt-server`, which injects it in
 //! full into `kkt-mcp`; `kkt-server` also uses it. The `example-` modules are
-//! invented, to show one adapted injection and one injection step drawn as a
-//! delivery line because no arrow carries it.
+//! invented, to show one adapted injection, passed on by a full injection
+//! that was judged on its route alone.
 
 use UseRole::*;
 use project_map::*;
@@ -242,8 +242,8 @@ fn sample() -> ProjectMap {
             dependency(
                 "example-cache",
                 "example-worker",
-                &[DirectUse],
-                "example-cache starts an Evictor from example-worker and calls Evictor::run. The adapter it passes along is judged on route R2 only, so the page draws that step as a delivery line.",
+                &[DirectUse, FullInjection],
+                "example-cache starts an Evictor from example-worker and calls Evictor::run.\nThe evaluator judged the hand-off of the adapter on route R2 alone; map-builder gives this dependency that step's full injection, so it has an arrow of its own.",
             ),
             dependency(
                 "example-app",

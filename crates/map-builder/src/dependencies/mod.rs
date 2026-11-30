@@ -5,6 +5,7 @@ use crate::BuildProblem;
 use crate::citations::{fact_citation, route_citation};
 use crate::points::{item_of, module_of};
 use crate::reviews::Reviews;
+use crate::route_roles;
 use project_graph::{Endpoint, Fact, FactKind, GraphRef, ModuleId, ProjectGraph};
 use project_map::{CitationId, DependencyId, HopLink, MapDependency, MapRoute, RouteId, Status};
 use std::collections::{BTreeMap, BTreeSet};
@@ -78,7 +79,8 @@ impl Dependencies {
     }
 
     /// The map's dependencies, each reviewed by the relationships that apply
-    /// to it.
+    /// to it and given the roles of the judged routes along it (see
+    /// [`route_roles`]).
     pub(crate) fn into_map(
         self,
         routes: &BTreeMap<RouteId, MapRoute>,
@@ -96,11 +98,15 @@ impl Dependencies {
                     .push(route_citation(&project_graph::RouteId(id.0.clone())));
             }
         }
+        let mut steps = route_roles::steps(routes);
         self.found
             .into_iter()
             .map(|(id, evidence)| {
                 let routes = single.remove(&id).unwrap_or_default();
-                let description = reviews.for_dependency(&evidence, &routes);
+                let description = route_roles::with_steps(
+                    reviews.for_dependency(&evidence, &routes),
+                    &steps.remove(&id).unwrap_or_default(),
+                );
                 let dependency = MapDependency {
                     status: Status::Observed,
                     evidence,
