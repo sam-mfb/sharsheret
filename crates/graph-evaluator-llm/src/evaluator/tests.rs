@@ -198,6 +198,8 @@ fn every_request_carries_the_instructions_and_the_overview() {
             .system
             .starts_with("You are reviewing the architecture")
     );
+    assert!(requests[0].system.contains(RELATIONSHIP_KINDS));
+    assert!(!requests[0].system.contains("{relationship_kinds}"));
     assert!(
         requests[0]
             .system

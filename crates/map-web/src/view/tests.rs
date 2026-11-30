@@ -712,3 +712,104 @@ fn route_counts_separate_set_aside_from_unreviewed_in_each_view() {
         (1, 2, 0)
     );
 }
+
+/// `mixed_map` with the `stray` -> `core` dependency judged with these roles.
+fn stray_to_core_judged(role: UseRole, other_roles: Vec<UseRole>) -> ProjectMap {
+    let mut map = mixed_map();
+    let stray = DependencyId {
+        from: ModuleId("stray".into()),
+        to: ModuleId("core".into()),
+    };
+    map.dependencies.get_mut(&stray).unwrap().description = Review::Judged {
+        judgment: RouteDescription { role, other_roles },
+        reason: "Because.".into(),
+        primary: CitationId("fact".into()),
+        supporting: vec![],
+    };
+    map
+}
+
+fn arrow(roles: &[&str], tail: &str, head: &str) -> Arrow {
+    Arrow {
+        roles: roles.iter().map(|r| r.to_string()).collect(),
+        tail: tail.into(),
+        head: head.into(),
+    }
+}
+
+#[test]
+fn a_pair_with_full_injection_and_direct_use_has_two_arrows() {
+    let map = stray_to_core_judged(UseRole::FullInjection, vec![UseRole::DirectUse]);
+    let view = view(&map);
+    let edge = view.edges.iter().find(|e| e.from == "stray").unwrap();
+    assert_eq!(edge.roles, ["injects", "uses"]);
+    assert_eq!(
+        edge.arrows,
+        [
+            arrow(&["uses"], "core", "stray"),
+            arrow(&["injects"], "stray", "core"),
+        ]
+    );
+}
+
+#[test]
+fn use_roles_share_an_arrow_and_each_handing_role_has_its_own() {
+    let map = stray_to_core_judged(
+        UseRole::Wires,
+        vec![
+            UseRole::Incidental,
+            UseRole::AdaptedInjection,
+            UseRole::Implements,
+            UseRole::SuppliesInput,
+        ],
+    );
+    let view = view(&map);
+    let edge = view.edges.iter().find(|e| e.from == "stray").unwrap();
+    assert_eq!(
+        edge.arrows,
+        [
+            arrow(&["incidental", "implements"], "core", "stray"),
+            arrow(&["wires"], "stray", "core"),
+            arrow(&["adapts"], "stray", "core"),
+            arrow(&["supplies"], "stray", "core"),
+        ]
+    );
+}
+
+#[test]
+fn an_unreviewed_dependency_has_one_arrow_to_its_user() {
+    let view = view(&mixed_map());
+    let edge = view.edges.iter().find(|e| e.from == "new").unwrap();
+    assert_eq!(edge.arrows, [arrow(&["unreviewed"], "core", "new")]);
+}
+
+#[test]
+fn an_update_draws_the_arrows_of_its_new_roles() {
+    let mut map = mixed_map();
+    let stray = DependencyId {
+        from: ModuleId("stray".into()),
+        to: ModuleId("core".into()),
+    };
+    map.dependencies.get_mut(&stray).unwrap().status = Status::ProposedUpdate {
+        proposed: Review::Judged {
+            judgment: RouteDescription {
+                role: UseRole::DirectUse,
+                other_roles: vec![UseRole::FullInjection],
+            },
+            reason: "Uses it and passes it on.".into(),
+            primary: CitationId("fact".into()),
+            supporting: vec![],
+        },
+    };
+    let view = view(&map);
+    let edge = view.edges.iter().find(|e| e.from == "stray").unwrap();
+    assert_eq!(edge.arrows, [arrow(&["uses", "other"], "core", "stray")]);
+    let update = edge.update.as_ref().expect("an update");
+    assert_eq!(
+        update.arrows,
+        [
+            arrow(&["uses"], "core", "stray"),
+            arrow(&["injects"], "stray", "core"),
+        ]
+    );
+}

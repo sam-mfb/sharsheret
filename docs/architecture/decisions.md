@@ -96,4 +96,20 @@ A draft is a file of proposals. It is laid over a saved base map, or it stands a
 
 sharsheret's own architecture map is `docs/architecture/sharsheret-map.toml`, which `sst map` produces from sharsheret's code; `crates/mapper/README.md` gives the command to refresh it. A refresh takes its layers from the draft below with `--draft`, so their order stays fixed. Planned changes go in the draft `docs/architecture/sharsheret.toml`, laid over that map. The draft holds only what should differ from the code, so it stays small and still applies after the map is refreshed. Today it proposes nothing, because the analyzed map already states each module's concern by its own responsibility. Check it with `sst draft check` and preview it with `sst draft preview`. The Rust map in `project_map::example` is a fixture for tests.
 
-On the architecture map, a solid gray “used by” arrow covers use of a type, value or operation. The dashed wiring arrow shows where `mapper` binds the selected implementation. “Supplies input to” identifies the caller and recipient.
+## Relationship roles
+
+A relationship lies on the dependency between two modules, from the module whose code uses the other. Each role below names its two ends in that order. The definitions live in `graph-evaluator`'s `RelationshipKind` and `project-map`'s `UseRole`. Both evaluators show whoever judges the routes the same text, from `graph-evaluation-assembly`.
+
+| Role | Meaning | From → to |
+| --- | --- | --- |
+| direct use | A module uses another's types, values or operations itself. Taking another module's type as a parameter type is direct use. | the user → the module it uses |
+| implements | A module implements a contract another defines. | the implementer → the module that defines the contract |
+| wires | A module receives an implementation from the module that implements it, for example by constructing it there. | the module that receives the implementation → the implementer |
+| full injection | A module injects an implementation into another module whole and unchanged. It got the implementation by wiring it or from an earlier full injection. | the module that injects → the module that receives it |
+| adapted injection | A module adapts an implementation it got, for example by wrapping it to fit another contract, and injects the adapted one into another module. | the module that adapts and injects → the module that receives the adapted implementation |
+| supplies input | A module passes a value it obtained, such as one another module returned, into another module. Passing an implementation is wiring or an injection instead. | the module that passes the value → the module that receives it |
+| incidental | A use beside the module's concern, such as logging. | the user → the module it uses |
+
+Full injection does not depend on who defines the contract; often neither module does. There is no separate role for passing an implementation on: a module that receives one and passes it on unchanged is the source of another full injection. In kashkeshet, `kashkeshet` wires `KeyMode` from `kkt-identity-keymode`, injects it in full into `kkt-server`, and `kkt-server` injects it in full into `kkt-mcp`. A module that also uses the implementation itself has a direct use of the receiving module as well, so one pair of modules can carry several roles.
+
+On the architecture map, each dependency is drawn as one or more arrows. Direct use, implements, incidental use, other uses and unreviewed dependencies share one arrow, drawn from the used module to its user and labeled “used by”, “implemented by” and so on; their strokes run side by side under one head. Wires, full injection, adapted injection and supplies input each get an arrow of their own, drawn from the first module named above to the second. So a pair with a full injection and a direct use shows two arrows, pointing opposite ways. Wires is a solid amber arrow and full injection the same amber, dashed. Adapted injection is dashed in a slightly redder amber. Ticking a module traces each injection route through it: the wires arrow from the program to the supplier is highlighted, and so is each injection arrow along the rest of the route. Where a step of the route has no injection arrow of its own, a dotted delivery line in the injection's colour stands in for it.

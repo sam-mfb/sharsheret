@@ -13,7 +13,7 @@ use crate::context::{Limits, supplement};
 use crate::model::{ModelClient, ModelReply, ModelRequest, Turn};
 use crate::source::{LinesFrom, SourceText};
 use graph_evaluation_assembly::answers::{Answers, Edit, ModuleAnswer, record};
-use graph_evaluation_assembly::checking::assemble;
+use graph_evaluation_assembly::checking::{RELATIONSHIP_KINDS, assemble};
 use graph_evaluation_assembly::workbook::{
     ClusterPlan, Piece, PieceId, PieceSubject, Presentation, Workbook, present,
 };
@@ -22,6 +22,8 @@ use project_graph::ProjectGraph;
 use std::collections::BTreeSet;
 use std::fmt::Write;
 
+/// The system instructions, with `{relationship_kinds}` standing for
+/// [`RELATIONSHIP_KINDS`], which the manual evaluator's instructions share.
 const INSTRUCTIONS: &str = include_str!("instructions.md");
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -356,7 +358,11 @@ impl<M: ModelClient, S: SourceText, L: EvaluationLog> GraphEvaluator for LlmEval
             },
         );
         let module_schema = wire::module_schema(workbook.fixed_clusters.as_deref());
-        let system = format!("{INSTRUCTIONS}\n{}", overview(graph));
+        let system = format!(
+            "{}\n{}",
+            INSTRUCTIONS.replace("{relationship_kinds}", RELATIONSHIP_KINDS),
+            overview(graph)
+        );
         let mut answers = Answers::new();
 
         // Modules first, then clusters, then routes: the cluster piece needs

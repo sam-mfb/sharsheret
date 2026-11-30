@@ -323,6 +323,20 @@ pub fn module_kind(text: &str) -> Option<ModuleKind> {
     }
 }
 
+/// What each relationship kind means, as both evaluators tell whoever judges
+/// the routes: one indented bullet per kind, written as the answers spell it.
+/// "A -> B" names the dependency the relationship lies on: A is the module
+/// whose code uses B.
+pub const RELATIONSHIP_KINDS: &str = "\
+   - direct-use: one module uses another's types, values or operations itself. Taking another module's type as a parameter type is direct use. A -> B: the user -> the module it uses.
+   - implements: one module implements a contract another defines. A -> B: the implementer -> the module that defines the contract.
+   - wires: a module receives an implementation from the module that implements it, for example by constructing it there. A -> B: the module that receives the implementation -> the implementer.
+   - full-injection: a module injects an implementation into another module whole and unchanged, for example as a constructor argument. The injecting module got it by wiring it or from an earlier full injection. Who defines the contract does not matter; often neither module does. When the injecting module also uses the implementation itself, record direct-use as well. A -> B: the module that injects -> the module that receives it.
+   - adapted-injection: a module adapts an implementation it got, for example by wrapping it to fit another contract, and injects the adapted one into another module. Show which method the receiver uses and what that method does with the implementation. A -> B: the module that adapts and injects -> the module that receives the adapted implementation.
+   - supplies-input: a module passes a value it obtained, such as one another module returned, into another module. Passing an implementation is wires or an injection instead. A -> B: the module that passes the value -> the module that receives it.
+   - incidental: a use beside the module's concern, such as logging. A -> B: the user -> the module it uses.
+   - other: none of these fits; name it.";
+
 pub fn relationship_kind(text: &str) -> Option<RelationshipKind> {
     match text {
         "direct-use" => Some(RelationshipKind::DirectUse),

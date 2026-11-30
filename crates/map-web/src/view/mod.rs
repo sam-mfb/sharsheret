@@ -118,6 +118,8 @@ pub struct ConnectionUpdate {
     pub roles: Vec<String>,
     pub other_roles: Vec<String>,
     pub detail: String,
+    /// For a dependency: its arrows after the update. Empty for a route.
+    pub arrows: Vec<Arrow>,
     /// For a route: whether it is drawn as an injection after the update.
     pub injection: bool,
     pub review: ReviewView,
@@ -152,6 +154,8 @@ pub struct Edge {
     pub roles: Vec<String>,
     /// The names of any `Other` roles, in order.
     pub other_roles: Vec<String>,
+    /// The arrows drawn for this dependency; see [`arrows`].
+    pub arrows: Vec<Arrow>,
     pub detail: String,
     pub evidence: Vec<String>,
     /// The one-hop routes whose hop travels along this arrow: the direct
@@ -160,6 +164,16 @@ pub struct Edge {
     pub routes: Vec<String>,
     pub review: ReviewView,
     pub update: Option<ConnectionUpdate>,
+}
+
+/// One arrow on the map: some of a dependency's roles, drawn from `tail`
+/// to `head`.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct Arrow {
+    /// Role slugs, in the dependency's order.
+    pub roles: Vec<String>,
+    pub tail: String,
+    pub head: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -262,23 +276,31 @@ pub fn view(map: &ProjectMap) -> View {
     let edges: Vec<Edge> = map
         .dependencies
         .iter()
-        .map(|(id, dependency)| Edge {
-            status: status_slug(&dependency.status),
-            from: id.from.0.clone(),
-            to: id.to.0.clone(),
-            roles: judged_roles(&dependency.description)
-                .unwrap_or_else(|| vec!["unreviewed".into()]),
-            other_roles: other_roles(&dependency.description),
-            detail: review_reason(&dependency.description),
-            evidence: dependency.evidence.iter().map(citation).collect(),
-            routes: direct.remove(id).unwrap_or_default(),
-            review: review_view(&dependency.description),
-            update: match &dependency.status {
-                Status::ProposedUpdate { proposed } => {
-                    Some(connection_update(&dependency.description, proposed, false))
-                }
-                _ => None,
-            },
+        .map(|(id, dependency)| {
+            let (from, to) = (id.from.0.as_str(), id.to.0.as_str());
+            let roles =
+                judged_roles(&dependency.description).unwrap_or_else(|| vec!["unreviewed".into()]);
+            Edge {
+                status: status_slug(&dependency.status),
+                from: from.into(),
+                to: to.into(),
+                arrows: arrows(from, to, &roles),
+                roles,
+                other_roles: other_roles(&dependency.description),
+                detail: review_reason(&dependency.description),
+                evidence: dependency.evidence.iter().map(citation).collect(),
+                routes: direct.remove(id).unwrap_or_default(),
+                review: review_view(&dependency.description),
+                update: match &dependency.status {
+                    Status::ProposedUpdate { proposed } => {
+                        let mut update =
+                            connection_update(&dependency.description, proposed, false);
+                        update.arrows = arrows(from, to, &update.roles);
+                        Some(update)
+                    }
+                    _ => None,
+                },
+            }
         })
         .collect();
     let routes: Vec<Route> = map
@@ -416,6 +438,7 @@ fn connection_update(
         roles: judged_roles(after).unwrap_or_else(|| vec!["unreviewed".into()]),
         other_roles: other_roles(after),
         detail: review_reason(after),
+        arrows: vec![],
         injection,
         review: review_view(after),
         changes,
@@ -718,6 +741,45 @@ fn status_slug<D>(status: &Status<D>) -> &'static str {
         Status::ProposedRemoval => "removal",
     }
 }
+
+/// The arrows for a dependency from `from` to `to` with these role slugs.
+///
+/// Roles that say the user takes something from the module it uses (direct
+/// use, implements, incidental, other and unreviewed) share one arrow, drawn
+/// from the used module to its user. They read the same way, so their
+/// strokes run side by side under one head.
+///
+/// Roles that say a module hands something to another (wires,
+/// full-injection, adapted-injection and supplies-input) each get an arrow
+/// of their own, drawn from `from` to `to`: from the module that receives an
+/// implementation to its implementer for wires, and from the module that
+/// passes the implementation or value to the module that receives it for
+/// the rest. Each is a separate claim about where an implementation or value
+/// goes, and the delivery lines follow them one at a time, so none shares a
+/// head with another role.
+pub fn arrows(from: &str, to: &str, roles: &[String]) -> Vec<Arrow> {
+    let hands_on = |role: &String| HANDING_ROLES.contains(&role.as_str());
+    let uses: Vec<String> = roles.iter().filter(|r| !hands_on(r)).cloned().collect();
+    let mut arrows = vec![];
+    if !uses.is_empty() {
+        arrows.push(Arrow {
+            roles: uses,
+            tail: to.into(),
+            head: from.into(),
+        });
+    }
+    for role in roles.iter().filter(|r| hands_on(r)) {
+        arrows.push(Arrow {
+            roles: vec![role.clone()],
+            tail: from.into(),
+            head: to.into(),
+        });
+    }
+    arrows
+}
+
+/// The slugs of the roles in which a module hands something to another.
+const HANDING_ROLES: [&str; 4] = ["wires", "injects", "adapts", "supplies"];
 
 /// A role in words, as the panel names it.
 fn role_words(role: &UseRole) -> String {

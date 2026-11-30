@@ -139,15 +139,42 @@ pub struct RouteDescription {
     pub other_roles: Vec<UseRole>,
 }
 
+/// The architectural role of a route or dependency. Each role lies on the
+/// dependency between two modules, from the module whose code uses the
+/// other; each variant names its two ends in that order.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum UseRole {
+    /// A module uses another's types, values or operations itself, including
+    /// taking one of its types as a parameter type. From the user to the
+    /// module it uses.
     DirectUse,
+    /// A module implements a contract another defines. From the implementer
+    /// to the module that defines the contract.
     Implements,
+    /// A module receives an implementation from the module that implements
+    /// it, for example by constructing it there. From the module that
+    /// receives the implementation to the implementer.
     Wires,
+    /// A module passes a value it obtained, such as one another module
+    /// returned, into another module. Passing an implementation is `Wires` or
+    /// an injection instead. From the module that passes the value to the
+    /// module that receives it.
     SuppliesInput,
+    /// A module injects an implementation into another module whole and
+    /// unchanged. It got the implementation by `Wires` or from an earlier
+    /// full injection. Who defines the contract does not matter. A module
+    /// that also uses the implementation itself has `DirectUse` too. From the
+    /// module that injects to the module that receives it.
     FullInjection,
+    /// A module adapts an implementation it got, for example by wrapping it
+    /// to fit another contract, and injects the adapted one into another
+    /// module. From the module that adapts and injects to the module that
+    /// receives the adapted implementation.
     AdaptedInjection,
+    /// A use beside the module's concern, such as logging. From the user to
+    /// the module it uses.
     Incidental,
+    /// None of the above; the text names it.
     Other(String),
 }
 

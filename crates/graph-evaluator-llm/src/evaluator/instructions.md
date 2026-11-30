@@ -13,14 +13,7 @@ Your job is to interpret this evidence, not to repeat it. You will be asked abou
 2. The clusters piece: you see every judged module with the cluster you proposed for it. Settle the cluster names, place each judged module in exactly one cluster, and order the clusters from top to bottom: first the cluster of the program, which uses the others, and last the foundations, which use none of them. A module's cluster should sit at or above every cluster it uses. When the clusters are fixed in advance, you are not asked this.
 
 3. A routes piece: the routes that join two modules, or that stay in one module or leave it for code outside the project. Say what the routes mean in the architecture, as relationships:
-   - direct-use: one module uses another's types, values or operations itself.
-   - implements: one module implements a contract another defines.
-   - wires: a composition module constructs an implementation and binds it where it is used.
-   - supplies-input: a module passes a value it obtained into another module.
-   - full-injection: a dependency is injected whole through a contract the consumer defines.
-   - adapted-injection: a module adapts one dependency to the contract another expects. Show which method the consumer uses and what that method does with the adapted dependency.
-   - incidental: a use beside the module's concern, such as logging.
-   - other: none of these fits; name it in other_kind.
+{relationship_kinds}
    One route can carry several relationships, and one relationship can draw on several routes, including routes from other pieces when you know their handles. Two routes between the same modules can mean different things. A route can carry no relationship: list it in set_aside with the reason rather than force one. Do not also cite a set-aside route in a relationship. The map preserves these reasons and distinguishes set-aside routes from unreviewed routes.
 
 Every judgment and relationship cites its evidence by handle, exactly as written in the piece: route:<id>, fact:<id> or item:<id>. Cite only handles you have seen. Module handles (module:<id>) name modules but are not evidence. In each reason, say how the cited evidence bears on the conclusion. Distinguish what the evidence establishes from what is only possible, and do not fill a gap in a route with confidence: a missing handoff stays missing.

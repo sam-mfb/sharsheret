@@ -217,21 +217,24 @@ code, .mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; 
 }
 
 /* Edge roles */
-:root { --implements: #1f8a70; --uses: #8a8a93; --wires: #c27c0e; --adapts: #8f8a00; }
+/* Wires and full injection share one colour; full injection is dashed.
+   Adapted injection is dashed too, in a slightly redder shade, for the
+   adaptation. */
+:root { --implements: #1f8a70; --uses: #8a8a93; --wires: #c27c0e; --adapts: #c2560e; }
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) { --implements: #4fd1a8; --uses: #9a9aa3; --wires: #f0b54a; --adapts: #e3e15a; }
+  :root:not([data-theme="light"]) { --implements: #4fd1a8; --uses: #9a9aa3; --wires: #f0b54a; --adapts: #f58f4a; }
 }
-:root[data-theme="dark"] { --implements: #4fd1a8; --uses: #9a9aa3; --wires: #f0b54a; --adapts: #e3e15a; }
+:root[data-theme="dark"] { --implements: #4fd1a8; --uses: #9a9aa3; --wires: #f0b54a; --adapts: #f58f4a; }
 .edge.role-supplies { stroke: var(--accent); }
 .head-supplies, .delivery-label.input-label { fill: var(--accent); }
 .role-key.role-supplies { border-top-color: var(--accent); }
 .edge.role-uses { stroke: var(--uses); }
 .edge.role-implements { stroke: var(--implements); stroke-width: 1.6; }
 .edge.role-wires { stroke: var(--wires); }
-/* An adapter a program or composition injects: short dashes, not the
-   injection lines' dots, in a yellow of its own (Sam, msg 3577), apart from
-   their amber and the "built by" arrows', with an open round head. */
-.edge.role-adapts { stroke: var(--adapts); stroke-dasharray: 5 3; }
+/* Adapted injection: dashed like full injection, in a slightly redder amber
+   than wires and full injection share, for the adaptation, with an open
+   round head. */
+.edge.role-adapts { stroke: var(--adapts); stroke-width: 1.6; stroke-dasharray: 6 3; }
 .head-adapts { fill: var(--bg); stroke: var(--adapts); stroke-width: 1.2; }
 .role-key.role-adapts { border-top: 3px dashed var(--adapts); }
 .role-badge.role-adapts { background: none; border: 1px dotted var(--adapts); color: var(--adapts-text, var(--adapts)); }
@@ -316,15 +319,16 @@ code, .mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; 
 .chip.role-second-wires { text-decoration: underline 2px var(--wires); text-underline-offset: 3px; }
 .chip.role-second-adapts { text-decoration: underline dotted 2px var(--adapts); text-underline-offset: 3px; }
 /* Darker text shades of the role colours, for contrast on light chips. */
-:root { --implements-text: #17705b; --wires-text: #8f5a00; --adapts-text: #626000; }
-@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --implements-text: #4fd1a8; --wires-text: #f0b54a; --adapts-text: #e3e15a; } }
-:root[data-theme="dark"] { --implements-text: #4fd1a8; --wires-text: #f0b54a; --adapts-text: #e3e15a; }
+:root { --implements-text: #17705b; --wires-text: #8f5a00; --adapts-text: #8f3b00; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --implements-text: #4fd1a8; --wires-text: #f0b54a; --adapts-text: #f58f4a; } }
+:root[data-theme="dark"] { --implements-text: #4fd1a8; --wires-text: #f0b54a; --adapts-text: #f58f4a; }
 /* A role's row in the arrow tooltip: key, role and items on one line. */
 .tip .tip-role strong { display: inline; margin: 0; }
 .tip .tip-role .role-key { display: inline-block; vertical-align: middle; }
 /* Where a wired thing goes: thin dotted amber lines, no head, shown on
    hover or selection only; not dependencies. */
 .delivery { fill: none; stroke: var(--wires); stroke-width: 1.8; stroke-dasharray: 1.5 3; stroke-linecap: round; pointer-events: stroke; }
+.delivery.delivery-adapts { stroke: var(--adapts); }
 .delivery-label { font-size: 10.5px; fill: var(--wires-text, var(--wires)); paint-order: stroke; stroke: var(--bg); stroke-width: 3px; stroke-linejoin: round; cursor: help; }
 .delivery-words { font-size: 12px; margin-top: 3px; }
 /* The injector's own work, not another crate's implementation: a longer
@@ -425,14 +429,14 @@ code, .mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; 
 
 /* Roles a reviewer can assign beyond the original five, and arrows nobody
    has judged yet. */
-:root { --injects: #0e7490; --incidental: #a3a3ab; --other: #9b5fa8; --unreviewed: #b0b0b6; --k-unreviewed: #9a9aa3; }
+:root { --incidental: #a3a3ab; --other: #9b5fa8; --unreviewed: #b0b0b6; --k-unreviewed: #9a9aa3; }
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) { --injects: #38bdf8; --incidental: #6e6e76; --other: #d29be0; --unreviewed: #6a6a72; --k-unreviewed: #8a8a93; }
+  :root:not([data-theme="light"]) { --incidental: #6e6e76; --other: #d29be0; --unreviewed: #6a6a72; --k-unreviewed: #8a8a93; }
 }
-:root[data-theme="dark"] { --injects: #38bdf8; --incidental: #6e6e76; --other: #d29be0; --unreviewed: #6a6a72; --k-unreviewed: #8a8a93; }
-.edge.role-injects { stroke: var(--injects); stroke-width: 1.6; }
-.head-injects { fill: var(--injects); }
-.role-key.role-injects { border-top-color: var(--injects); }
+:root[data-theme="dark"] { --incidental: #6e6e76; --other: #d29be0; --unreviewed: #6a6a72; --k-unreviewed: #8a8a93; }
+.edge.role-injects { stroke: var(--wires); stroke-width: 1.6; stroke-dasharray: 6 3; }
+.head-injects { fill: var(--wires); }
+.role-key.role-injects { border-top: 3px dashed var(--wires); }
 .edge.role-incidental { stroke: var(--incidental); stroke-dasharray: 2 3; }
 .head-incidental { fill: none; stroke: var(--incidental); stroke-width: 1.2; }
 .role-key.role-incidental { border-top: 3px dotted var(--incidental); }

@@ -234,6 +234,21 @@ fn the_instructions_name_the_project_and_the_command() {
 }
 
 #[test]
+fn the_instructions_define_each_relationship_kind() {
+    let workbook = present(
+        &fixture::graph(),
+        &Presentation {
+            page_size: 10,
+            source: &ByteOffsets,
+            command: Some("sst eval"),
+            clusters: &ClusterPlan::proposed(),
+        },
+    );
+    let text = instructions("sst eval", &workbook);
+    assert!(text.contains(checking::RELATIONSHIP_KINDS));
+}
+
+#[test]
 fn skip_rest_sets_aside_the_uncovered_routes_of_a_piece_and_says_how_many() {
     let session = Session::new();
     let (outcome, text) = session.run(&[

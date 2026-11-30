@@ -20,26 +20,30 @@
       { id: "unreviewed", title: "Unreviewed", about: "No reviewer has judged this module's concern, kind or layer." },
     ],
   };
-  // Edge records point from the dependent module to its dependency.
-  // An arrow whose first role supplies input points from the caller to the receiver.
+  // Edge records point from the dependent module to its dependency. Each
+  // edge lists its arrows (map-web's view::arrows): one for the roles that
+  // say the user takes something from the module it uses, drawn from the
+  // used module to its user, and one each for wires, full injection,
+  // adapted injection and supplies input, drawn from the edge's `from` to
+  // its `to`. Each phrase reads from an arrow's tail to its head.
   const ROLES = {
     implements: "implemented by",
-    adapts: "adapted by",
-    injects: "injected into",
+    adapts: "adapts and injects into",
+    injects: "injects in full into",
     uses: "used by",
     supplies: "supplies input to",
-    wires: "built by",
+    wires: "takes its implementation from",
     incidental: "incidentally used by",
     other: "otherwise used by",
     unreviewed: "used by (unreviewed)",
   };
   const ROLE_ABOUT = {
     implements: "the module at the arrow's head implements a contract the module at its tail defines",
-    adapts: "the module at the arrow's head delivers the work of the module at its tail through an adapter of its own",
-    injects: "the work of the module at the arrow's tail reaches the module at its head as an implementation of a contract",
-    supplies: "the module at the arrow's tail calls the module at its head with an input",
-    uses: "the module at the arrow's head uses a type, value or operation from the module at its tail",
-    wires: "the module at the arrow's head builds implementations or holders from the module at its tail, to hand on",
+    adapts: "the module at the arrow's tail adapts an implementation it received and injects the adapted one into the module at its head",
+    injects: "the module at the arrow's tail injects an implementation it received, unchanged, into the module at its head",
+    supplies: "the module at the arrow's tail passes a value it obtained into the module at its head",
+    uses: "the module at the arrow's head uses a type, value or operation from the module at its tail, including as a parameter type",
+    wires: "the module at the arrow's tail receives an implementation from the module at its head, which implements it",
     incidental: "the module at the arrow's head uses the module at its tail, but not for its main work",
     other: "a use the reviewer named; the arrow's details give the name",
     unreviewed: "a dependency no reviewer has judged",
@@ -51,7 +55,8 @@
   };
   // The roles the map's arrows use, in the order ROLES lists them.
   const usedRoles = () => Object.keys(ROLES).filter((r) => graph.edges.some((e) => e.roles.includes(r)));
-  const drawnEnds = (e) => e.roles[0] === "supplies" ? [e.from, e.to] : [e.to, e.from];
+  // An arrow's tail and head. `e` is one of graph.arrows.
+  const drawnEnds = (e) => [e.tail, e.head];
   // How far apart the parallel strokes of an arrow with several roles are.
   const STROKE_GAP = 3.2;
   // How many straight pieces an offset stroke is drawn with.
@@ -108,6 +113,8 @@
       ? { ...part, ...part.update, inCode: part, changes: part.update.changes }
       : { ...part, changes: part.update ? part.update.changes : [] });
     graph = { ...source, crates: source.crates.map(take), edges: source.edges.map(take), routes: source.routes.map(take) };
+    // The arrows drawn: each keeps its edge's fields, with its own roles and ends.
+    graph.arrows = graph.edges.flatMap((e) => e.arrows.map((a) => ({ ...e, roles: a.roles, tail: a.tail, head: a.head })));
     crates = new Map(graph.crates.map((c) => [c.name, c]));
     // The view's groups, worked out by map-web from what this view shows.
     groupsOf = new Map(Object.entries((source.groups || {})[state.show] || {})
@@ -277,14 +284,14 @@
   // explains itself in its tooltip.
   function roleFilters() {
     $("role-filters").replaceChildren(...usedRoles().map((role) => [role, ROLE_ABOUT[role]]).map(([role, about]) =>
-      el("label", { class: "role-toggle", title: `${ROLES[role]}: ${about}` },
+      el("label", { class: "role-toggle", title: `${ROLE_NAMES[role]}: ${about}` },
         el("input", { type: "checkbox", "data-key": `role:${role}`, "data-default": "checked", ...(state.hiddenRoles.has(role) ? {} : { checked: "" }),
           onchange: (ev) => {
             if (ev.target.checked) state.hiddenRoles.delete(role); else state.hiddenRoles.add(role);
             draw();
             renderPanel();
           } }),
-        el("span", { class: `role-key role-${role}` }), ROLES[role])));
+        el("span", { class: `role-key role-${role}` }), ROLE_NAMES[role])));
   }
 
   // A layer's name on the map is its toggle: a hidden layer's crates are
@@ -349,9 +356,9 @@
     $("key").replaceChildren(
       el("span", {}, el("strong", {}, "Kinds: "), kinds.map((k) =>
         el("span", { class: `key-item kind-${kindSlug(k.id)}`, title: k.about }, el("span", { class: "kind-key" }), k.title))),
-      el("span", {}, el("strong", {}, "Roles: "), usedRoles().map((role) => [role, ROLES[role]]).map(([role, words]) =>
+      el("span", {}, el("strong", {}, "Roles: "), usedRoles().map((role) => [role, ROLE_NAMES[role]]).map(([role, words]) =>
         el("span", { class: "key-item", title: ROLE_ABOUT[role] }, el("span", { class: `role-key role-${role}` }), words))),
-      el("span", { class:"key-item" }, el("span",{class:"route-key"}), "Injected capability"),
+      el("span", { class:"key-item" }, el("span",{class:"route-key"}), "Injected implementation"),
       hasProposals && state.show === "changes" ? el("span", {}, el("strong", {}, "Proposals: "),
         ["addition", "update", "removal"].map((status) => el("span", { class: "key-item", title: STATUS_WORDS[status] },
           el("span", { class: `status-key status-${status}` }), STATUS_TAGS[status]))) : "",
@@ -427,7 +434,7 @@
     root.append(edgeLayer, hitLayer);
     view.edgeNodes = [];
     view.hitNodes = [];
-    const arrowEnds = placeArrowEnds(graph.edges.filter(visibleEdge));
+    const arrowEnds = placeArrowEnds(graph.arrows.filter(visibleEdge));
     for (const [e, [a, b]] of arrowEnds) {
       // One stroke per shown role, side by side, each in its role's colour.
       // One head, on the middle stroke, in the first role's shape: a head
@@ -467,7 +474,7 @@
       view.hitNodes.push({ edge: e, hit });
     }
 
-    // Where wired things go, drawn on demand (paintDeliveries), under the
+    // Where injected implementations go, drawn on demand (paintDeliveries), under the
     // boxes.
     view.deliveryLayer = svg("g", { class: "deliveries" });
     root.append(view.deliveryLayer);
@@ -678,11 +685,11 @@
     const byFace = new Map();
     const placed = [];
     for (const line of lines) {
-      const f = facesOf(line.program, line.receiver);
+      const f = facesOf(line.from, line.to);
       if (!f) continue;
-      const a = { order: orderOf(f.fa, line.receiver), run: 0 };
-      const b = { order: orderOf(f.fb, line.program), run: 0 };
-      for (const [name, face, end] of [[line.program, f.fa, a], [line.receiver, f.fb, b]]) {
+      const a = { order: orderOf(f.fa, line.to), run: 0 };
+      const b = { order: orderOf(f.fb, line.from), run: 0 };
+      for (const [name, face, end] of [[line.from, f.fa, a], [line.to, f.fb, b]]) {
         const key = `${name}|${face}`;
         if (!byFace.has(key)) byFace.set(key, { face, ends: [] });
         byFace.get(key).ends.push(end);
@@ -706,12 +713,13 @@
       });
     }
     return placed.map(({ line, f, a, b }) => ({
-      line, ends: joinEnds(pointOn(line.program, f.fa, a.t), pointOn(line.receiver, f.fb, b.t), f.arc),
+      line, ends: joinEnds(pointOn(line.from, f.fa, a.t), pointOn(line.to, f.fb, b.t), f.arc),
     }));
   }
 
   // One arrowhead per role: a filled arrow for uses, a hollow triangle for
-  // implementing a contract (as in UML), an open arrow for wiring.
+  // implementing a contract (as in UML), an open arrow for wiring, a
+  // diamond for full injection and a ring for adapted injection.
   function markers() {
     const defs = svg("defs");
     const shapes = {
@@ -872,15 +880,35 @@
   }
 
   // A route's project modules, origin first; an injection has at least three:
-  // the supplier, the program that wires it, and the receiver at the end.
+  // the supplier that implements it, the program that wires it in by taking
+  // the implementation from the supplier, and the modules it is then
+  // injected into, one after another.
   function routeNames(r) { return r.modules; }
   const supplierOf = (r) => r.modules[0];
   const programOf = (r) => r.modules[1];
-  const receiverOf = (r) => r.modules[r.modules.length - 1];
+  const injecting = (role) => role === "injects" || role === "adapts";
+  // The route's steps from one project module to the next, each with the
+  // role of its hop. A step whose hop has no injection role takes the
+  // route's own: full or adapted.
+  function legsOf(r) {
+    const fallback = r.roles.find(injecting) || "injects";
+    const legs = [];
+    let at = r.origin.module;
+    for (const h of r.hops) {
+      const next = h.to.module;
+      if (!next || next === at) continue;
+      if (at) legs.push({ from: at, to: next, role: injecting(h.role) ? h.role : fallback });
+      at = next;
+    }
+    return legs;
+  }
   function paintDeliveries() {
     const layer = view.deliveryLayer, labelLayer = view.deliveryLabels;
     layer.replaceChildren(); labelLayer.replaceChildren();
     for (const {path} of view.edgeNodes) path.classList.remove("route-hop");
+    const strokeOf = (from, to, role) => view.edgeNodes.find(({edge, path}) =>
+      edge.from === from && edge.to === to && path.classList.contains("role-" + role));
+    const lit = (stroke) => { stroke.path.classList.remove("faint"); stroke.path.classList.add("route-hop"); };
     const active = new Map();
     for (const route of graph.routes) {
       // Other routes are described in the panel. Only injections add lines to the graph.
@@ -888,14 +916,21 @@
       const names = routeNames(route);
       if (!names.some(n=>state.checked.has(n)) || !names.every(visibleCrate)) continue;
       if (state.hiddenRoles.has(route.first_role)) continue;
-      const strokes = view.edgeNodes.filter(({edge})=>edge.from===programOf(route) && edge.to===supplierOf(route));
-      const hop = strokes.find(({path})=>path.classList.contains("role-"+route.first_role));
+      // The first hop: the program takes the implementation from the supplier.
+      const hop = strokeOf(programOf(route), supplierOf(route), route.first_role);
       if (!hop) continue;
-      hop.path.classList.remove("faint"); hop.path.classList.add("route-hop");
+      lit(hop);
       for (const n of names) view.nodes.get(n).classList.remove("dim");
-      const leg = programOf(route) + ">" + receiverOf(route);
-      if (!active.has(leg)) active.set(leg,{program:programOf(route), receiver:receiverOf(route), routes:[]});
-      active.get(leg).routes.push(route);
+      // Each later step is an injection from one module into the next. An
+      // injection arrow already drawn there is lit; otherwise a delivery
+      // line stands in for it.
+      for (const { from, to, role } of legsOf(route).slice(1)) {
+        const arrow = state.hiddenRoles.has(role) ? null : strokeOf(from, to, role);
+        if (arrow) { lit(arrow); continue; }
+        const leg = from + ">" + to + ">" + role;
+        if (!active.has(leg)) active.set(leg,{from, to, role, routes:[]});
+        active.get(leg).routes.push(route);
+      }
     }
     const LABEL_CLEAR = 5;
     const placed = [...view.nodes.keys()].map((n) => view.position.get(n)).filter(Boolean)
@@ -942,11 +977,11 @@
 
     for (const {line,ends:[a,b]} of placeDeliveryEnds([...active.values()])) {
       const r=line.routes[0];
-      const path=svg("path",{d:edgePath(a,b),class:"delivery","data-from":line.program,"data-to":line.receiver,"marker-end":"url(#head-wires)"});
+      const path=svg("path",{d:edgePath(a,b),class:`delivery delivery-${line.role}`,"data-from":line.from,"data-to":line.to,"marker-end":`url(#head-${line.role})`});
       path.addEventListener("mousemove",ev=>showRouteTip(ev,line.routes));
       path.addEventListener("mouseleave",hideTip);
       layer.append(path);
-      labelOn(path,line.program,line.receiver,r.carry,"",ev=>showRouteTip(ev,line.routes));
+      labelOn(path,line.from,line.to,r.carry,"",ev=>showRouteTip(ev,line.routes));
     }
   }
   function tooltip(ev, ...content) {
@@ -1198,7 +1233,7 @@
     const neighbors=(edges,other)=>el("ul",{class:"flows"},edges.map(e=>{
       const uses=usesOf(e);
       return el("li",{},
-        el("div",{class:"item-head"},moduleLink(e[other]),el("span",{class:"muted"},roleWords(e)),
+        el("div",{class:"item-head"},moduleLink(e[other]),el("span",{class:"muted"},roleWords(e,ROLE_NAMES)),
           uses.length?el("span",{class:"muted"},plural(useCount(uses),"use")):null,statusBadge(e),reviewBadge(e.review)),
         el("div",{},e.detail),changeList(e),reviewDetails(e),
         uses.length?el("details",{class:"route-detail arrow-uses",...(holdsRoute(uses)?{open:""}:{})},
