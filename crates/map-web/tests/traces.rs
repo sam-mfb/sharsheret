@@ -112,3 +112,32 @@ show(Traces.shownSteps(r, new Set(['injects'])));"
     ));
     assert_eq!(out.trim(), "s>p:wires a>b:adapts");
 }
+
+#[test]
+fn a_step_s_arrow_is_the_one_drawn_from_its_sender_to_its_receiver() {
+    // Arrows as the page draws them: both directions between a and b carry
+    // full injection, and wires runs from the implementer s to the program p,
+    // the reverse of its dependency from p to s.
+    let out = run(&format!(
+        "{ROUTE}
+const arrows = [
+  {{ tail: 'b', head: 'a', roles: ['injects'] }},
+  {{ tail: 'a', head: 'b', roles: ['injects'] }},
+  {{ tail: 'p', head: 's', roles: ['wires'] }},
+  {{ tail: 's', head: 'p', roles: ['wires'] }},
+  {{ tail: 'a', head: 'b', roles: ['uses'] }},
+];
+for (const step of Traces.stepsOf(route('injects'))) {{
+  const found = arrows.filter((arrow) => Traces.isArrowOf(step, arrow));
+  console.log(`${{step.from}}>${{step.to}}:${{step.role}} -> ${{found.map((a) => `${{a.tail}}>${{a.head}}`).join(',') || 'none'}}`);
+}}"
+    ));
+    assert_eq!(
+        out.lines().collect::<Vec<_>>(),
+        [
+            "s>p:wires -> s>p",
+            "p>a:injects -> none",
+            "a>b:injects -> a>b"
+        ]
+    );
+}

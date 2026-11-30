@@ -845,10 +845,10 @@
     const labelLayer = view.traceLabels;
     labelLayer.replaceChildren();
     for (const {path} of view.edgeNodes) path.classList.remove("route-hop");
-    // A step runs sender to receiver; its arrow's edge runs from the module
-    // whose code uses the other, so look both ways.
-    const strokeOf = (a, b, role) => view.edgeNodes.find(({edge, path}) =>
-      ((edge.from === a && edge.to === b) || (edge.from === b && edge.to === a)) && path.classList.contains("role-" + role));
+    // The stroke of a step's own arrow: drawn from the step's sender to its
+    // receiver, in the step's role.
+    const strokeOf = (step) => view.edgeNodes.find(({edge, path}) =>
+      Traces.isArrowOf(step, edge) && path.classList.contains("role-" + step.role));
     const lit = new Map();
     for (const route of graph.routes) {
       // Other routes are described in the panel.
@@ -856,7 +856,7 @@
       const names = routeNames(route);
       if (!names.some(n=>state.checked.has(n)) || !names.every(visibleCrate)) continue;
       const strokes = Traces.shownSteps(route, state.hiddenRoles)
-        .map(({from, to, role}) => strokeOf(from, to, role)).filter(Boolean);
+        .map(strokeOf).filter(Boolean);
       if (!strokes.length) continue;
       for (const n of names) view.nodes.get(n).classList.remove("dim");
       for (const stroke of strokes) {

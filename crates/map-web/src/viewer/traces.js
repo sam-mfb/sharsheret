@@ -33,6 +33,15 @@ const Traces = (() => {
     return stepsOf(route).filter((step) => !hiddenRoles.has(step.role));
   }
 
-  return { stepsOf, shownSteps };
+  // Whether `arrow` (one of the page's drawn arrows, with `tail`, `head`
+  // and `roles`) is the arrow of `step`. Every moving role's arrow is drawn
+  // the way the implementation or value moves, from the step's sender to its
+  // receiver, so the ends must match in that order; an arrow the other way
+  // between the same modules is another step.
+  function isArrowOf(step, arrow) {
+    return arrow.tail === step.from && arrow.head === step.to && arrow.roles.includes(step.role);
+  }
+
+  return { stepsOf, shownSteps, isArrowOf };
 })();
 if (typeof module !== "undefined") module.exports = Traces;
