@@ -6,8 +6,9 @@
 //! `kkt-identity-keymode` implements `kkt-identity`'s contract, `kashkeshet`
 //! wires it and injects it in full into `kkt-server`, which injects it in
 //! full into `kkt-mcp`; `kkt-server` also uses it. The `example-` modules are
-//! invented, to show one adapted injection, passed on by a full injection
-//! that was judged on its route alone.
+//! invented, to show one adapted injection: the SqliteStore's route ends
+//! inside example-app's StoreBackend adapter, and the adapter's own route
+//! carries it on, passed on by a full injection judged on that route alone.
 
 use UseRole::*;
 use project_map::*;
@@ -85,35 +86,36 @@ fn hop(module: &str, link: HopLink, role: UseRole) -> MapHop {
     }
 }
 
-/// A route that takes `carries` from `supplier` into `program` by wiring,
-/// then injects it into each receiver in turn with that hop's role. `role`
-/// is the route's own.
-fn injection(
-    supplier: &str,
+/// A route that carries `carries` from its `origin` module through `hops`,
+/// each the module it reaches, how it joins the module before and its role.
+/// `role` is the route's own.
+fn route(
+    origin: &str,
     carries: &str,
-    program: &str,
-    receivers: &[(&str, UseRole)],
+    hops: &[(&str, HopLink, UseRole)],
     role: UseRole,
     reason: &str,
 ) -> MapRoute {
-    let mut hops = vec![hop(program, HopLink::ReceiverUsesSender, Wires)];
-    hops.extend(
-        receivers
-            .iter()
-            .map(|(r, hop_role)| hop(r, HopLink::SenderUsesReceiver, hop_role.clone())),
-    );
     MapRoute {
         status: Status::Observed,
         use_sites: vec![],
         origin: RoutePoint::Project(ProjectPoint {
-            module: id(supplier),
+            module: id(origin),
             item: Some(carries.into()),
         }),
-        hops,
+        hops: hops
+            .iter()
+            .map(|(module, link, role)| hop(module, link.clone(), role.clone()))
+            .collect(),
         end: MapRouteEnd::ReachedUse,
         description: judged(&[role], reason),
     }
 }
+
+/// Why example-app's routes are an adapted injection. One relationship
+/// draws on both: the SqliteStore's route ends inside the adapter, and the
+/// adapter's own route starts there.
+const ADAPTED: &str = "example-app takes a SqliteStore from example-sqlite-store and wraps it in StoreBackend, its own adapter implementing example-cache's CacheBackend. It injects the adapter into example-cache, which passes it on unchanged to example-worker. The SqliteStore's route ends inside StoreBackend; the adapter's route starts there.";
 
 fn sample() -> ProjectMap {
     let layers = ["Program", "Servers", "Contracts"];
@@ -243,7 +245,7 @@ fn sample() -> ProjectMap {
                 "example-cache",
                 "example-worker",
                 &[DirectUse, FullInjection],
-                "example-cache starts an Evictor from example-worker and calls Evictor::run.\nThe evaluator judged the hand-off of the adapter on route R2 alone; map-builder gives this dependency that step's full injection, so it has an arrow of its own.",
+                "example-cache starts an Evictor from example-worker and calls Evictor::run.\nThe evaluator judged the hand-off of the adapter on route R2b alone; map-builder gives this dependency that step's full injection, so it has an arrow of its own.",
             ),
             dependency(
                 "example-app",
@@ -255,27 +257,43 @@ fn sample() -> ProjectMap {
         routes: BTreeMap::from([
             (
                 RouteId("R1".into()),
-                injection(
+                route(
                     "kkt-identity-keymode",
                     "KeyMode",
-                    "kashkeshet",
-                    &[("kkt-server", FullInjection), ("kkt-mcp", FullInjection)],
+                    &[
+                        ("kashkeshet", HopLink::ReceiverUsesSender, Wires),
+                        ("kkt-server", HopLink::SenderUsesReceiver, FullInjection),
+                        ("kkt-mcp", HopLink::SenderUsesReceiver, FullInjection),
+                    ],
                     FullInjection,
                     "KeyMode is built in kashkeshet and passed unchanged through kkt-server to kkt-mcp.",
                 ),
             ),
             (
-                RouteId("R2".into()),
-                injection(
+                RouteId("R2a".into()),
+                route(
                     "example-sqlite-store",
                     "SqliteStore",
+                    &[("example-app", HopLink::ReceiverUsesSender, Wires)],
+                    AdaptedInjection,
+                    ADAPTED,
+                ),
+            ),
+            (
+                RouteId("R2b".into()),
+                route(
                     "example-app",
+                    "StoreBackend",
                     &[
-                        ("example-cache", AdaptedInjection),
-                        ("example-worker", FullInjection),
+                        (
+                            "example-cache",
+                            HopLink::SenderUsesReceiver,
+                            AdaptedInjection,
+                        ),
+                        ("example-worker", HopLink::SenderUsesReceiver, FullInjection),
                     ],
                     AdaptedInjection,
-                    "The SqliteStore reaches example-cache only inside example-app's StoreBackend adapter. example-cache hands that adapter, unchanged, to the Evictor it starts in example-worker.",
+                    ADAPTED,
                 ),
             ),
         ]),

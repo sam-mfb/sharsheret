@@ -192,7 +192,9 @@ pub struct Route {
     pub roles: Vec<String>,
     /// The names of any `Other` roles, in order.
     pub other_roles: Vec<String>,
-    /// Drawn on the map as an injection; otherwise described in the panel only.
+    /// Traced on the map when a module on it is ticked: judged wires, full
+    /// injection or adapted injection, and crossing at least one module
+    /// boundary. Otherwise described in the panel only.
     pub injection: bool,
     /// The uses the route explains, one for each site that follows it.
     pub use_sites: Vec<String>,
@@ -539,12 +541,19 @@ fn route_view(id: &RouteId, route: &project_map::MapRoute) -> Route {
         }
     }
     let roles = judged_roles(&route.description).unwrap_or_default();
+    // Traced when judged wires or an injection and crossing from one module
+    // into another: an implementation carried by an adapter starts a route
+    // of its own at the adapter, so the step that wires the original
+    // implementation in can be a route of two modules.
     let injects = |review: &Review<RouteDescription>| {
         matches!(
             review,
             Review::Judged { judgment, .. }
-                if matches!(judgment.role, UseRole::FullInjection | UseRole::AdaptedInjection)
-        ) && modules.len() >= 3
+                if std::iter::once(&judgment.role).chain(&judgment.other_roles).any(|role| matches!(
+                    role,
+                    UseRole::Wires | UseRole::FullInjection | UseRole::AdaptedInjection
+                ))
+        ) && modules.len() >= 2
     };
     let injection = injects(&route.description);
     let update = match &route.status {

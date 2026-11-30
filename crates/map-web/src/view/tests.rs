@@ -245,7 +245,7 @@ fn judged_route(role: UseRole) -> Review<RouteDescription> {
 }
 
 #[test]
-fn only_judged_injections_through_three_modules_are_drawn() {
+fn judged_wiring_and_injections_that_cross_modules_are_traced() {
     let mut map = mixed_map();
     map.routes = BTreeMap::from([
         (
@@ -257,12 +257,20 @@ fn only_judged_injections_through_three_modules_are_drawn() {
             route_through(&["b", "c"], judged_route(UseRole::AdaptedInjection)),
         ),
         (
-            RouteId("too-short".into()),
-            route_through(&["b"], judged_route(UseRole::FullInjection)),
+            RouteId("wired".into()),
+            route_through(&["b"], judged_route(UseRole::Wires)),
+        ),
+        (
+            RouteId("in-one-module".into()),
+            route_through(&[], judged_route(UseRole::FullInjection)),
         ),
         (
             RouteId("direct".into()),
             route_through(&["b", "c"], judged_route(UseRole::DirectUse)),
+        ),
+        (
+            RouteId("supplied".into()),
+            route_through(&["b", "c"], judged_route(UseRole::SuppliesInput)),
         ),
         (
             RouteId("unreviewed".into()),
@@ -270,13 +278,13 @@ fn only_judged_injections_through_three_modules_are_drawn() {
         ),
     ]);
     let view = view(&map);
-    let drawn: Vec<&str> = view
+    let traced: Vec<&str> = view
         .routes
         .iter()
         .filter(|r| r.injection)
         .map(|r| r.id.as_str())
         .collect();
-    assert_eq!(drawn, ["adapted", "full"]);
+    assert_eq!(traced, ["adapted", "full", "wired"]);
     let route = view.routes.iter().find(|r| r.id == "full").unwrap();
     assert_eq!(route.modules, ["a", "b", "c"]);
     assert_eq!(

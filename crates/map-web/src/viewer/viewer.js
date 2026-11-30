@@ -834,10 +834,10 @@
     paintTraces();
   }
 
-  // A route's project modules, origin first; an injection has at least three:
-  // the supplier that implements it, the program that wires it in by taking
-  // the implementation from the supplier, and the modules it is then
-  // injected into, one after another.
+  // A route's project modules, origin first. A traced route crosses at least
+  // one module boundary: from the implementer into the module that wires it,
+  // or from the module that injects it (such as an adapter's) on into each
+  // module it is injected into.
   function routeNames(r) { return r.modules; }
   // Lights the real wires and injection arrows of each injection route
   // through a ticked module, each labeled with what it carries.
