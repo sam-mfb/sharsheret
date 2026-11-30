@@ -5,7 +5,7 @@ use crate::BuildProblem;
 use crate::citations::{fact_citation, route_citation};
 use crate::points::{item_of, module_of};
 use crate::reviews::Reviews;
-use project_graph::{FactKind, GraphRef, ModuleId, ProjectGraph};
+use project_graph::{Endpoint, Fact, FactKind, GraphRef, ModuleId, ProjectGraph};
 use project_map::{CitationId, DependencyId, HopLink, MapDependency, MapRoute, RouteId, Status};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -30,17 +30,10 @@ impl Dependencies {
                     });
                 }
             }
-            if !subject_uses_object(&fact.kind) {
-                continue;
-            }
-            let (Some(user), Some(used)) = (
-                module_of(graph, &fact.subject),
-                module_of(graph, &fact.object),
-            ) else {
-                continue;
-            };
-            if user != used {
-                dependencies.add(dependency(user, used), fact_citation(id));
+            for (user, used_endpoint) in fact_uses(graph, fact) {
+                if let Some(used) = module_of(graph, used_endpoint) {
+                    dependencies.add(dependency(user, used), fact_citation(id));
+                }
             }
         }
         dependencies
@@ -126,9 +119,57 @@ impl Dependencies {
     }
 }
 
-/// Whether the fact records its subject using its object, rather than a
-/// value moving from one to the other.
-pub(crate) fn subject_uses_object(kind: &FactKind) -> bool {
+/// The cross-module uses a fact establishes: each `(user, used_endpoint)`
+/// pair where `user` is the project module whose code holds the use and
+/// `used_endpoint` lies in another project module.
+///
+/// For most use facts, the subject's module uses the object. For `Implements`,
+/// the build unit's module is the user (falling back to the subject's module
+/// when the graph does not hold the unit), and it uses whichever of the
+/// implementing type and contract lies in another project module.
+pub(crate) fn fact_uses<'g>(
+    graph: &'g ProjectGraph,
+    fact: &'g Fact,
+) -> Vec<(&'g ModuleId, &'g Endpoint)> {
+    if !is_use_fact(&fact.kind) {
+        return Vec::new();
+    }
+    if fact.kind == FactKind::Implements {
+        let Some(user) = graph
+            .units
+            .get(&fact.unit)
+            .map(|unit| &unit.module)
+            .filter(|module| graph.modules.contains_key(*module))
+            .or_else(|| module_of(graph, &fact.subject))
+        else {
+            return Vec::new();
+        };
+        let mut uses = Vec::new();
+        for endpoint in [&fact.subject, &fact.object] {
+            if let Some(used) = module_of(graph, endpoint)
+                && used != user
+            {
+                uses.push((user, endpoint));
+            }
+        }
+        return uses;
+    }
+    let (Some(user), Some(used)) = (
+        module_of(graph, &fact.subject),
+        module_of(graph, &fact.object),
+    ) else {
+        return Vec::new();
+    };
+    if user != used {
+        vec![(user, &fact.object)]
+    } else {
+        Vec::new()
+    }
+}
+
+/// Whether the fact records a use (an import, reference, implementation,
+/// call or bound) rather than a value move between places.
+fn is_use_fact(kind: &FactKind) -> bool {
     match kind {
         FactKind::DeclaredDependency
         | FactKind::Import { .. }

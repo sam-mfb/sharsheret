@@ -51,6 +51,7 @@ fn dependency(from: &str, to: &str) -> DependencyId {
 
 fn graph() -> ProjectGraph {
     let unit = UnitId("app/bin".into());
+    let store_unit = UnitId("store/lib".into());
     let modules = ["app", "store", "port"]
         .map(|key| {
             let module = Module {
@@ -116,12 +117,16 @@ fn graph() -> ProjectGraph {
         ),
         (
             "implements",
-            fact(
-                item("store::FileSaver"),
-                FactKind::Implements,
-                item("port::Saver"),
-                10,
-            ),
+            Fact {
+                unit: store_unit.clone(),
+                subject: item("store::FileSaver"),
+                kind: FactKind::Implements,
+                object: item("port::Saver"),
+                site: Some(SourceSpan {
+                    file: "crates/store/src/lib.rs".into(),
+                    bytes: 10..15,
+                }),
+            },
         ),
         (
             "call",
@@ -231,14 +236,24 @@ fn graph() -> ProjectGraph {
             configuration: "default features".into(),
         },
         modules,
-        units: BTreeMap::from([(
-            unit.clone(),
-            BuildUnit {
-                module: module_id("app"),
-                target: "bin".into(),
-                settings: BTreeMap::new(),
-            },
-        )]),
+        units: BTreeMap::from([
+            (
+                unit.clone(),
+                BuildUnit {
+                    module: module_id("app"),
+                    target: "bin".into(),
+                    settings: BTreeMap::new(),
+                },
+            ),
+            (
+                store_unit,
+                BuildUnit {
+                    module: module_id("store"),
+                    target: "lib".into(),
+                    settings: BTreeMap::new(),
+                },
+            ),
+        ]),
         items,
         facts,
         routes,
@@ -1018,4 +1033,153 @@ fn unknown_set_aside_routes_are_reported_while_valid_reasons_are_kept() {
         }
     );
     assert!(built.map.problems().is_empty());
+}
+
+#[test]
+fn impl_of_local_trait_for_foreign_type_draws_arrow_from_the_impls_module() {
+    let mut graph = graph();
+    graph.facts.clear();
+    graph.routes.clear();
+    graph.items.insert(
+        ItemId("app::BadSetting".into()),
+        Item {
+            module: module_id("app"),
+            name: "BadSetting".into(),
+            kind: ItemKind::Type,
+            visibility: Visibility::Exported,
+            signature: None,
+            declaration: None,
+        },
+    );
+    // `app` writes `impl BadSetting for store::FileSaver`.
+    graph.facts.insert(
+        FactId("local-trait-impl".into()),
+        Fact {
+            unit: UnitId("app/bin".into()),
+            subject: item("store::FileSaver"),
+            kind: FactKind::Implements,
+            object: item("app::BadSetting"),
+            site: Some(SourceSpan {
+                file: "crates/app/src/main.rs".into(),
+                bytes: 0..20,
+            }),
+        },
+    );
+    graph.routes.insert(
+        RouteId("local-trait-route".into()),
+        Route {
+            use_sites: vec![FactId("local-trait-impl".into())],
+            origin: item("store::FileSaver"),
+            hops: vec![Hop {
+                to: item("app::BadSetting"),
+                facts: vec![FactId("local-trait-impl".into())],
+                support: Support::Established,
+            }],
+            end: RouteEnd::ReachedUse,
+        },
+    );
+    let mut evaluation = evaluation();
+    evaluation.relationships.clear();
+    let map = build_map(&graph, &evaluation).unwrap().map;
+
+    // Arrow runs from `app` (writer of the impl) to `store` (owner of the type), never `store -> app`.
+    let keys: Vec<_> = map.dependencies.keys().cloned().collect();
+    assert_eq!(keys, [dependency("app", "store")]);
+    assert_eq!(
+        map.dependencies[&dependency("app", "store")].evidence,
+        [cite("fact:local-trait-impl")]
+    );
+    // Route hop travels along `app -> store` (receiver uses sender).
+    let route = &map.routes[&map_route("local-trait-route")];
+    assert_eq!(route.hop_dependency(0), Some(dependency("app", "store")));
+    // Evidence still names `FileSaver` as the implementer of `BadSetting`.
+    assert_eq!(
+        map.evidence[&cite("fact:local-trait-impl")].summary,
+        "FileSaver implements BadSetting."
+    );
+    // `store::FileSaver` is used by `app`; `app::BadSetting` is NOT used by `store`.
+    let used_by = |module: &str, name: &str| {
+        map.modules[&map_module(module)]
+            .surface
+            .iter()
+            .find(|item| item.name == name)
+            .unwrap()
+            .used_by
+            .clone()
+    };
+    assert_eq!(used_by("store", "FileSaver"), [map_module("app")]);
+    assert_eq!(used_by("app", "BadSetting"), []);
+    assert_eq!(map.problems(), vec![]);
+}
+
+#[test]
+fn impl_written_in_a_third_module_draws_arrows_from_that_module_to_both_others() {
+    let mut graph = graph();
+    graph.facts.clear();
+    graph.routes.clear();
+    // `app` writes an impl (or TS structural coercion) joining `store::FileSaver` and `port::Saver`.
+    graph.facts.insert(
+        FactId("third-impl".into()),
+        Fact {
+            unit: UnitId("app/bin".into()),
+            subject: item("store::FileSaver"),
+            kind: FactKind::Implements,
+            object: item("port::Saver"),
+            site: Some(SourceSpan {
+                file: "crates/app/src/main.rs".into(),
+                bytes: 0..20,
+            }),
+        },
+    );
+    graph.routes.insert(
+        RouteId("third-type".into()),
+        Route {
+            use_sites: vec![FactId("third-impl".into())],
+            origin: item("store::FileSaver"),
+            hops: vec![Hop {
+                to: Endpoint::Module(module_id("app")),
+                facts: vec![FactId("third-impl".into())],
+                support: Support::Established,
+            }],
+            end: RouteEnd::ReachedUse,
+        },
+    );
+    graph.routes.insert(
+        RouteId("third-contract".into()),
+        Route {
+            use_sites: vec![FactId("third-impl".into())],
+            origin: item("port::Saver"),
+            hops: vec![Hop {
+                to: Endpoint::Module(module_id("app")),
+                facts: vec![FactId("third-impl".into())],
+                support: Support::Established,
+            }],
+            end: RouteEnd::ReachedUse,
+        },
+    );
+    let mut evaluation = evaluation();
+    evaluation.relationships.clear();
+    let map = build_map(&graph, &evaluation).unwrap().map;
+
+    let keys: Vec<_> = map.dependencies.keys().cloned().collect();
+    assert_eq!(
+        keys,
+        [dependency("app", "port"), dependency("app", "store")]
+    );
+    assert_eq!(
+        map.evidence[&cite("fact:third-impl")].summary,
+        "FileSaver implements Saver."
+    );
+    let used_by = |module: &str, name: &str| {
+        map.modules[&map_module(module)]
+            .surface
+            .iter()
+            .find(|item| item.name == name)
+            .unwrap()
+            .used_by
+            .clone()
+    };
+    assert_eq!(used_by("store", "FileSaver"), [map_module("app")]);
+    assert_eq!(used_by("port", "Saver"), [map_module("app")]);
+    assert_eq!(map.problems(), vec![]);
 }

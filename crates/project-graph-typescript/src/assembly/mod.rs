@@ -157,13 +157,26 @@ pub fn assemble(
     }
     let (name, settings) = project.ok_or(AssemblyError::NoProject)?;
 
+    let units: BTreeMap<UnitId, BuildUnit> = modules
+        .keys()
+        .map(|module| {
+            let unit = BuildUnit {
+                module: module.clone(),
+                target: selected.target.clone(),
+                settings: settings.clone(),
+            };
+            (unit_of(&module.0), unit)
+        })
+        .collect();
     let module_of = |endpoint: &Endpoint| match endpoint {
         Endpoint::Module(module) => Some(module.clone()),
         Endpoint::Item(item) => items.get(item).map(|i: &Item| i.module.clone()),
         Endpoint::Place { owner, .. } => items.get(owner).map(|i| i.module.clone()),
         Endpoint::External(_) | Endpoint::Unresolved(_) => None,
     };
-    let mut routes = routes::direct_routes(&facts, module_of);
+    let mut routes = routes::direct_routes(&facts, module_of, |unit| {
+        units.get(unit).map(|u| u.module.clone())
+    });
     // A field stands for every instance of its type, and a captured variable
     // for every instance of its closure.
     let captured: Vec<&Endpoint> = facts
@@ -197,17 +210,6 @@ pub fn assemble(
         parents.get(method).cloned()
     }));
 
-    let units = modules
-        .keys()
-        .map(|module| {
-            let unit = BuildUnit {
-                module: module.clone(),
-                target: selected.target.clone(),
-                settings: settings.clone(),
-            };
-            (unit_of(&module.0), unit)
-        })
-        .collect();
     let routes = route_cleanup::merge(routes, &items);
     let mut graph = ProjectGraph {
         id: GraphId(String::new()),

@@ -24,9 +24,12 @@
 //! A hop has a single role, so only the first relationship citing one of its
 //! facts applies to it.
 //!
-//! Dependencies come from the graph's facts. A fact whose subject uses its
-//! object, such as an import, a reference, an implementation or a call, makes
-//! a dependency from the subject's module to the object's module. A value
+//! Dependencies come from the graph's facts. A use fact (an import, a
+//! reference, a call, a receiver bound or an implementation) makes a
+//! dependency from the module whose code holds the use to each other module it
+//! names: for most use facts that is the subject's module using the object's
+//! module; for `Implements` the build unit's module uses whichever of the
+//! implementing type and contract lies in another module. A value
 //! move (construct, read, store, pass, return, coerce or capture) makes none
 //! by itself. A route hop
 //! between two modules travels along the dependency that joins them, and adds
@@ -36,10 +39,9 @@
 //! receiver. When both directions exist, the receiver using the sender wins.
 //!
 //! A module's surface lists its exported types, values and functions. Each
-//! item names the other project modules that use it: the modules of the
-//! subjects of use facts whose object is the item or a place in it. Route
-//! hops add nothing, matching the arrows, and a use from within the item's
-//! own module does not count.
+//! item names the other project modules that use it, following the same use
+//! facts that draw dependency arrows. Route hops add nothing, and a use from
+//! within the item's own module does not count.
 //!
 //! All map citations name graph things: `fact:<id>` for each fact, and
 //! `route:<id>`, `item:<id>` and `module:<id>` entries for routes, items and

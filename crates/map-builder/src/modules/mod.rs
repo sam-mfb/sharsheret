@@ -3,8 +3,8 @@
 
 use crate::BuildProblem;
 use crate::citations::{Citations, location};
-use crate::dependencies::subject_uses_object;
-use crate::points::{item_of, module_of};
+use crate::dependencies::fact_uses;
+use crate::points::item_of;
 use graph_evaluator::{Decision, GraphEvaluation, ModuleJudgment};
 use project_graph::{ItemId, ItemKind, ModuleId, ProjectGraph, Visibility};
 use project_map::{
@@ -104,24 +104,16 @@ fn description(
     }
 }
 
-/// For each item, the other project modules that use it: the modules of the
-/// subjects of use facts whose object is the item or a place in it. These
-/// are the facts that draw dependency arrows; route hops add nothing.
+/// For each item, the other project modules that use it, from the graph's
+/// use facts. These are the facts that draw dependency arrows; route hops
+/// add nothing.
 fn users(graph: &ProjectGraph) -> BTreeMap<&ItemId, BTreeSet<&ModuleId>> {
     let mut users: BTreeMap<&ItemId, BTreeSet<&ModuleId>> = BTreeMap::new();
     for fact in graph.facts.values() {
-        if !subject_uses_object(&fact.kind) {
-            continue;
-        }
-        let (Some(item), Some(user), Some(owner)) = (
-            item_of(&fact.object),
-            module_of(graph, &fact.subject),
-            module_of(graph, &fact.object),
-        ) else {
-            continue;
-        };
-        if user != owner {
-            users.entry(item).or_default().insert(user);
+        for (user, used_endpoint) in fact_uses(graph, fact) {
+            if let Some(item) = item_of(used_endpoint) {
+                users.entry(item).or_default().insert(user);
+            }
         }
     }
     users

@@ -36,8 +36,10 @@ pub struct Workbook {
     #[serde(default)]
     pub fixed_clusters: Option<Vec<String>>,
     /// Which modules each module uses, by module identifier, each with one
-    /// fact that shows the use. A fact shows a use when its subject uses its
-    /// object, as an import, reference, implementation or call does.
+    /// fact that shows the use. Matches the rule `map-builder` uses to draw
+    /// dependency arrows: for most use facts the subject's module uses the
+    /// object's module; for `Implements`, the build unit's module uses
+    /// whichever of the implementing type and contract lies in another module.
     #[serde(default)]
     pub uses: BTreeMap<String, BTreeMap<String, String>>,
 }
@@ -269,29 +271,47 @@ pub fn present(graph: &ProjectGraph, presentation: &Presentation) -> Workbook {
 /// Which modules each module uses, each with the first fact that shows it.
 fn uses(graph: &ProjectGraph) -> BTreeMap<String, BTreeMap<String, String>> {
     let mut uses: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
-    for (id, fact) in &graph.facts {
-        if !subject_uses_object(&fact.kind) {
-            continue;
-        }
-        let in_graph = |endpoint| {
-            endpoint_module(graph, endpoint).filter(|module| graph.modules.contains_key(module))
-        };
-        let (Some(user), Some(used)) = (in_graph(&fact.subject), in_graph(&fact.object)) else {
-            continue;
-        };
+    let in_graph = |endpoint| {
+        endpoint_module(graph, endpoint).filter(|module| graph.modules.contains_key(module))
+    };
+    let mut record = |user: ModuleId, used: ModuleId, id: &project_graph::FactId| {
         if user != used {
             uses.entry(user.0)
                 .or_default()
                 .entry(used.0)
                 .or_insert_with(|| format!("fact:{}", id.0));
         }
+    };
+    for (id, fact) in &graph.facts {
+        if !is_use_fact(&fact.kind) {
+            continue;
+        }
+        if fact.kind == FactKind::Implements {
+            let Some(user) = unit_module(graph, &fact.unit)
+                .filter(|module| graph.modules.contains_key(module))
+                .or_else(|| in_graph(&fact.subject))
+            else {
+                continue;
+            };
+            for endpoint in [&fact.subject, &fact.object] {
+                if let Some(used) = in_graph(endpoint) {
+                    record(user.clone(), used, id);
+                }
+            }
+            continue;
+        }
+        let (Some(user), Some(used)) = (in_graph(&fact.subject), in_graph(&fact.object)) else {
+            continue;
+        };
+        record(user, used, id);
     }
     uses
 }
 
-/// Whether a fact of this kind shows its subject using its object. This is
-/// the rule map-builder uses to draw an arrow from one module to another.
-fn subject_uses_object(kind: &FactKind) -> bool {
+/// Whether a fact of this kind records a use rather than a value move. This
+/// matches the rule map-builder uses to draw an arrow from one module to
+/// another.
+fn is_use_fact(kind: &FactKind) -> bool {
     match kind {
         FactKind::DeclaredDependency
         | FactKind::Import { .. }

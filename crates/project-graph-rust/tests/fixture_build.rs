@@ -233,10 +233,66 @@ fn a_renamed_dependency_is_declared_under_its_package_and_reexports_are_told_apa
 #[test]
 fn an_implementation_in_the_same_package_as_its_trait_is_not_a_fact() {
     assert!(
-        !graph()
-            .facts
-            .values()
-            .any(|f| f.kind == FactKind::Implements)
+        find(
+            &item("supplier/lib:supplier::OsBackups"),
+            &FactKind::Implements,
+            &item("supplier/lib:supplier::Backups"),
+        )
+        .is_empty()
+    );
+}
+
+#[test]
+fn both_cross_crate_impl_shapes_orient_their_routes_from_supplier_to_consumer() {
+    let graph = graph();
+    // Ordinary: `consumer` implements `supplier::Backups` for `consumer::LocalBackups`.
+    let (ordinary_id, ordinary) = graph
+        .facts
+        .iter()
+        .find(|(_, f)| {
+            f.kind == FactKind::Implements
+                && f.subject == item("consumer/lib:consumer::LocalBackups")
+                && f.object == item("supplier/lib:supplier::Backups")
+        })
+        .expect("impl ForeignTrait for LocalType fact");
+    assert_eq!(ordinary.unit.0, "consumer/lib:consumer");
+    let ordinary_route = graph
+        .routes
+        .values()
+        .find(|r| r.use_sites.contains(ordinary_id))
+        .expect("route for ordinary impl");
+    assert_eq!(
+        ordinary_route.origin,
+        item("supplier/lib:supplier::Backups")
+    );
+    assert_eq!(
+        ordinary_route.hops[0].to,
+        item("consumer/lib:consumer::LocalBackups")
+    );
+
+    // Local trait for foreign type: `consumer` implements `consumer::Describe` for `supplier::OsBackups`.
+    let (foreign_type_id, foreign_type) = graph
+        .facts
+        .iter()
+        .find(|(_, f)| {
+            f.kind == FactKind::Implements
+                && f.subject == item("supplier/lib:supplier::OsBackups")
+                && f.object == item("consumer/lib:consumer::Describe")
+        })
+        .expect("impl LocalTrait for ForeignType fact");
+    assert_eq!(foreign_type.unit.0, "consumer/lib:consumer");
+    let foreign_type_route = graph
+        .routes
+        .values()
+        .find(|r| r.use_sites.contains(foreign_type_id))
+        .expect("route for local-trait impl");
+    assert_eq!(
+        foreign_type_route.origin,
+        item("supplier/lib:supplier::OsBackups")
+    );
+    assert_eq!(
+        foreign_type_route.hops[0].to,
+        item("consumer/lib:consumer::Describe")
     );
 }
 
