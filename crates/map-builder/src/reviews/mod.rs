@@ -11,6 +11,7 @@ use std::collections::BTreeMap;
 
 pub(crate) struct Reviews {
     relationships: Vec<Placed>,
+    set_aside: BTreeMap<project_graph::RouteId, String>,
 }
 
 /// A relationship with its citations in map terms.
@@ -51,13 +52,22 @@ impl Reviews {
                 }
             })
             .collect();
-        Reviews { relationships }
+        Reviews {
+            relationships,
+            set_aside: evaluation.set_aside.clone(),
+        }
     }
 
     /// The review of the route with this graph route ID.
     pub(crate) fn for_route(&self, id: &project_graph::RouteId) -> Review<RouteDescription> {
         let citation = route_citation(id);
-        self.combine(|placed| placed.citations.contains(&citation))
+        let review = self.combine(|placed| placed.citations.contains(&citation));
+        match (review, self.set_aside.get(id)) {
+            (Review::Unreviewed, Some(reason)) => Review::Deferred {
+                reason: reason.clone(),
+            },
+            (review, _) => review,
+        }
     }
 
     /// The role of the first relationship citing one of the hop's facts.

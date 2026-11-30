@@ -48,3 +48,31 @@ fn a_map_without_a_source_embeds_none() {
     map.source = None;
     assert!(embedded(&page(&map))["meta"]["source"].is_null());
 }
+
+#[test]
+fn page_data_counts_set_aside_routes_separately_and_keeps_reasons() {
+    let mut map = sharsheret();
+    for route in map.routes.values_mut() {
+        route.status = project_map::Status::Observed;
+    }
+    let id = map.routes.keys().next().unwrap().clone();
+    map.routes.get_mut(&id).unwrap().description = project_map::Review::Deferred {
+        reason: "Routine call.".into(),
+    };
+    let unreviewed = map.routes.keys().nth(1).unwrap().clone();
+    map.routes.get_mut(&unreviewed).unwrap().description = project_map::Review::Unreviewed;
+    let data = embedded(&page(&map));
+    for show in ["current", "planned", "changes"] {
+        assert_eq!(data["route_counts"][show]["set_aside"], 1);
+        assert_eq!(data["route_counts"][show]["unreviewed"], 1);
+        assert_eq!(data["route_counts"][show]["judged"], map.routes.len() - 2);
+    }
+    let route = data["routes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["id"] == id.0)
+        .unwrap();
+    assert_eq!(route["review"]["status"], "set_aside");
+    assert_eq!(route["review"]["reason"], "Routine call.");
+}

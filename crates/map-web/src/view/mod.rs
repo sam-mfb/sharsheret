@@ -23,8 +23,40 @@ pub struct View {
     /// in each view.
     pub groups: Groups,
     pub routes: Vec<Route>,
+    pub route_counts: RouteCountsByView,
     pub evidence: BTreeMap<String, Evidence>,
     pub gaps: Vec<Evidence>,
+}
+
+/// Route review totals for each displayed view, separate from module deferrals.
+#[derive(Debug, Serialize)]
+pub struct RouteCountsByView {
+    pub current: RouteCounts,
+    pub planned: RouteCounts,
+    pub changes: RouteCounts,
+}
+
+#[derive(Debug, Serialize, Default)]
+pub struct RouteCounts {
+    pub judged: usize,
+    pub set_aside: usize,
+    pub unreviewed: usize,
+}
+
+fn route_counts(routes: &[Route], show: Show) -> RouteCounts {
+    let mut counts = RouteCounts::default();
+    for route in routes.iter().filter(|r| show.shows(r.status)) {
+        let review = match (&route.update, show) {
+            (Some(update), Show::Planned | Show::Changes) => &update.review,
+            _ => &route.review,
+        };
+        match review.status {
+            "judged" => counts.judged += 1,
+            "set_aside" => counts.set_aside += 1,
+            _ => counts.unreviewed += 1,
+        }
+    }
+    counts
 }
 
 /// The groups each view draws. A view shows some statuses, and takes an
@@ -185,7 +217,7 @@ pub struct EndView {
 
 #[derive(Debug, Serialize)]
 pub struct ReviewView {
-    /// "judged", "deferred" or "unreviewed".
+    /// "judged", "deferred", "set_aside" (routes only) or "unreviewed".
     pub status: &'static str,
     pub reason: Option<String>,
     pub primary: Option<String>,
@@ -249,7 +281,17 @@ pub fn view(map: &ProjectMap) -> View {
             },
         })
         .collect();
+    let routes: Vec<Route> = map
+        .routes
+        .iter()
+        .map(|(id, route)| route_view(id, route))
+        .collect();
     View {
+        route_counts: RouteCountsByView {
+            current: route_counts(&routes, Show::Current),
+            planned: route_counts(&routes, Show::Planned),
+            changes: route_counts(&routes, Show::Changes),
+        },
         meta: Meta {
             project: map.project.clone(),
             source: map.source.as_ref().map(|source| SourceMeta {
@@ -267,11 +309,7 @@ pub fn view(map: &ProjectMap) -> View {
         },
         crates,
         edges,
-        routes: map
-            .routes
-            .iter()
-            .map(|(id, route)| route_view(id, route))
-            .collect(),
+        routes,
         evidence: map
             .evidence
             .iter()
@@ -508,6 +546,12 @@ fn route_view(id: &RouteId, route: &project_map::MapRoute) -> Route {
         }) => item.clone(),
         _ => origin.label.clone(),
     };
+    let update = update.map(|mut update| {
+        if update.review.status == "deferred" {
+            update.review.status = "set_aside";
+        }
+        update
+    });
     Route {
         id: id.0.clone(),
         status: status_slug(&route.status),
@@ -549,7 +593,7 @@ fn route_view(id: &RouteId, route: &project_map::MapRoute) -> Route {
                 reason: Some(reason.clone()),
             },
         },
-        review: review_view(&route.description),
+        review: route_review_view(&route.description),
         update,
     }
 }
@@ -604,6 +648,14 @@ fn review_reason<T>(review: &Review<T>) -> String {
         Review::Judged { reason, .. } | Review::Deferred { reason } => reason.clone(),
         Review::Unreviewed => String::new(),
     }
+}
+
+fn route_review_view(review: &Review<RouteDescription>) -> ReviewView {
+    let mut view = review_view(review);
+    if view.status == "deferred" {
+        view.status = "set_aside";
+    }
+    view
 }
 
 fn review_view<T>(review: &Review<T>) -> ReviewView {

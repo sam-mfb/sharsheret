@@ -34,6 +34,10 @@ fn graph() -> ProjectGraph {
 
 fn evaluation() -> GraphEvaluation {
     GraphEvaluation {
+        set_aside: BTreeMap::from([(
+            project_graph::RouteId("missing-route".into()),
+            "Routine.".into(),
+        )]),
         graph: GraphId("sample@1".into()),
         clusters: Clusters::empty(),
         modules: BTreeMap::from([(
@@ -161,6 +165,7 @@ fn map_saves_the_map_writes_the_page_and_notes_what_the_builder_could_not_match(
         outputs.notes,
         [
             "the evaluation judges module missing, which the graph does not have",
+            "the evaluation sets aside route missing-route, which the graph does not have",
             "saved the map to map.toml",
             "wrote the map page to map.html",
         ]

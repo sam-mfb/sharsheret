@@ -70,6 +70,18 @@ fn answer(workbook: &str) {
         "--cite",
         "route:use:call@packages/installer/src/index.ts:227",
     ]);
+    eval(&[
+        "skip-route",
+        "route:value:call@packages/installer/src/index.ts:227:0",
+        "--reason",
+        "Routine contract call.",
+    ]);
+    eval(&[
+        "skip-rest",
+        "routes/@sample/backup-api+@sample/installer",
+        "--reason",
+        "Only the declared dependency remains.",
+    ]);
     eval(&["submit"]);
 }
 
@@ -147,6 +159,23 @@ fn a_typescript_project_is_mapped_after_its_workbook_is_answered() {
     };
     assert_eq!(map.problems(), vec![]);
     assert_eq!(map.project, "backup-sample");
+    assert_eq!(
+        map.routes
+            [&project_map::RouteId("value:call@packages/installer/src/index.ts:227:0".into())]
+            .description,
+        project_map::Review::Deferred {
+            reason: "Routine contract call.".into()
+        }
+    );
+    assert!(map.routes.values().any(|route| matches!(
+        &route.description, project_map::Review::Deferred { reason }
+            if reason == "Only the declared dependency remains."
+    )));
+    assert!(matches!(
+        map.routes[&project_map::RouteId("use:call@packages/installer/src/index.ts:227".into())]
+            .description,
+        project_map::Review::Judged { .. }
+    ));
     let installer = &map.modules[&project_map::ModuleId("@sample/installer".into())];
     let project_map::Review::Judged { judgment, .. } = &installer.description else {
         panic!("the installer is judged")

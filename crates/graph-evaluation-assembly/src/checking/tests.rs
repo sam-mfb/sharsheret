@@ -112,6 +112,13 @@ fn complete_answers_assemble_into_the_evaluation_with_graph_references() {
             reason: "Unclear.".into()
         }
     );
+    assert_eq!(
+        evaluation.set_aside,
+        BTreeMap::from([(
+            project_graph::RouteId("r-write".into()),
+            "Incidental file write.".into()
+        )])
+    );
     assert_eq!(evaluation.relationships.len(), 2);
     let graph = testing::graph();
     let cited = evaluation.relationships.iter().flat_map(|r| &r.evidence);

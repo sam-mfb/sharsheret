@@ -108,3 +108,19 @@ $sst map crates/project-graph-typescript/sample --language typescript --target t
 ```
 
 `tests/typescript_manual.rs` runs these steps with a few answers and checks the saved map, both as two runs and as one run with `--agent wait`.
+
+## Routes set aside during evaluation
+
+`sst eval skip-route route:<id> --reason "Only the declared dependency remains."`
+records a considered route that carries no relationship. `sst eval skip-rest <piece>
+--reason "Routine helper calls."` applies one reason to the remaining routes in a piece.
+Both the manual and LLM evaluators preserve these reasons in the map as deferred
+route reviews. Routes nobody considered remain unreviewed. The page calls deferred
+routes “set aside”, counts them separately from unreviewed routes, and folds routes
+sharing one reason into a group. Expanding a group reveals each route and its evidence.
+
+A route should not be both cited by a relationship and set aside. If both answers
+are recorded, the relationship wins when building the map. Setting aside a route
+does not review its hops or the dependencies it travels along. Saved maps use the
+existing deferred review format and need no format migration. Previously saved
+maps that lost these reasons must be rebuilt from their evaluator workbook.

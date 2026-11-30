@@ -188,6 +188,8 @@ between two modules, since they show how the architecture is joined. A route
 you leave alone stays on the map as unreviewed, which is allowed. When the
 rest of a piece is routine, such as formatting calls or reads of a
 dependency's helpers, `skip-rest` sets it aside in one step with one reason.
+The map keeps the reason and labels these routes set aside, separately from
+unreviewed routes. Do not both cite a route in a relationship and set it aside.
 Each module piece counts its routes by where they lead and names the piece
 that lists them.
 

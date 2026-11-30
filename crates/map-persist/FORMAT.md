@@ -149,7 +149,7 @@ support = "proposed"
 A review's `state` is `unreviewed`, `deferred` or `judged`.
 
 - An unreviewed review has no other fields.
-- A deferred review needs `reason` and has no other fields.
+- A deferred review needs `reason` and has no other fields. For a route, it records that the evaluator considered it and set it aside as carrying no relationship; the page labels it “set aside”.
 - A judged review needs `reason` and `primary`, a citation ID. `supporting` is an array of citation IDs and may be left out to mean none.
   - For a module, it also needs `concern` and `kind` (`logic`, `effect`, `composition` or `contract`). `layer` may be left out.
   - For a dependency or route, it also needs `role`. `other_roles` is an array of roles and may be left out to mean none.
