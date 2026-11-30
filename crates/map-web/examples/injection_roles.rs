@@ -6,7 +6,8 @@
 //! `kkt-identity-keymode` implements `kkt-identity`'s contract, `kashkeshet`
 //! wires it and injects it in full into `kkt-server`, which injects it in
 //! full into `kkt-mcp`; `kkt-server` also uses it. The `example-` modules are
-//! invented, to show one adapted injection.
+//! invented, to show one adapted injection and one injection step drawn as a
+//! delivery line because no arrow carries it.
 
 use UseRole::*;
 use project_map::*;
@@ -85,12 +86,13 @@ fn hop(module: &str, link: HopLink, role: UseRole) -> MapHop {
 }
 
 /// A route that takes `carries` from `supplier` into `program` by wiring,
-/// then injects it into each of `receivers` in turn with `role`.
+/// then injects it into each receiver in turn with that hop's role. `role`
+/// is the route's own.
 fn injection(
     supplier: &str,
     carries: &str,
     program: &str,
-    receivers: &[&str],
+    receivers: &[(&str, UseRole)],
     role: UseRole,
     reason: &str,
 ) -> MapRoute {
@@ -98,7 +100,7 @@ fn injection(
     hops.extend(
         receivers
             .iter()
-            .map(|r| hop(r, HopLink::SenderUsesReceiver, role.clone())),
+            .map(|(r, hop_role)| hop(r, HopLink::SenderUsesReceiver, hop_role.clone())),
     );
     MapRoute {
         status: Status::Observed,
@@ -178,6 +180,14 @@ fn sample() -> ProjectMap {
                 ),
             ),
             (
+                id("example-worker"),
+                module(
+                    ModuleKind::Effect,
+                    "Contracts",
+                    "Invented: evicts stale cache entries in the background.",
+                ),
+            ),
+            (
                 id("example-sqlite-store"),
                 module(
                     ModuleKind::Effect,
@@ -230,6 +240,12 @@ fn sample() -> ProjectMap {
                 "example-app opens a SqliteStore, example-sqlite-store's implementation of its own Store trait.",
             ),
             dependency(
+                "example-cache",
+                "example-worker",
+                &[DirectUse],
+                "example-cache starts an Evictor from example-worker and calls Evictor::run. The adapter it passes along is judged on route R2 only, so the page draws that step as a delivery line.",
+            ),
+            dependency(
                 "example-app",
                 "example-cache",
                 &[AdaptedInjection],
@@ -243,7 +259,7 @@ fn sample() -> ProjectMap {
                     "kkt-identity-keymode",
                     "KeyMode",
                     "kashkeshet",
-                    &["kkt-server", "kkt-mcp"],
+                    &[("kkt-server", FullInjection), ("kkt-mcp", FullInjection)],
                     FullInjection,
                     "KeyMode is built in kashkeshet and passed unchanged through kkt-server to kkt-mcp.",
                 ),
@@ -254,9 +270,12 @@ fn sample() -> ProjectMap {
                     "example-sqlite-store",
                     "SqliteStore",
                     "example-app",
-                    &["example-cache"],
+                    &[
+                        ("example-cache", AdaptedInjection),
+                        ("example-worker", FullInjection),
+                    ],
                     AdaptedInjection,
-                    "The SqliteStore reaches example-cache only inside example-app's StoreBackend adapter.",
+                    "The SqliteStore reaches example-cache only inside example-app's StoreBackend adapter. example-cache hands that adapter, unchanged, to the Evictor it starts in example-worker.",
                 ),
             ),
         ]),
