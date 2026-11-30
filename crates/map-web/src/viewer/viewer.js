@@ -24,15 +24,15 @@
   // edge lists its arrows (map-web's view::arrows): one for the roles that
   // say the user takes something from the module it uses, drawn from the
   // used module to its user, and one each for wires, full injection,
-  // adapted injection and supplies input, drawn from the edge's `from` to
-  // its `to`. Each phrase reads from an arrow's tail to its head.
+  // adapted injection and supplies input, drawn the way the implementation
+  // or value moves. Each phrase reads from an arrow's tail to its head.
   const ROLES = {
     implements: "implemented by",
     adapts: "adapts and injects into",
     injects: "injects in full into",
     uses: "used by",
     supplies: "supplies input to",
-    wires: "takes its implementation from",
+    wires: "wired into",
     incidental: "incidentally used by",
     other: "otherwise used by",
     unreviewed: "used by (unreviewed)",
@@ -43,7 +43,7 @@
     injects: "the module at the arrow's tail injects an implementation it received, unchanged, into the module at its head",
     supplies: "the module at the arrow's tail passes a value it obtained into the module at its head",
     uses: "the module at the arrow's head uses a type, value or operation from the module at its tail, including as a parameter type",
-    wires: "the module at the arrow's tail receives an implementation from the module at its head, which implements it",
+    wires: "the module at the arrow's head receives an implementation from the module at its tail, which implements it",
     incidental: "the module at the arrow's head uses the module at its tail, but not for its main work",
     other: "a use the reviewer named; the arrow's details give the name",
     unreviewed: "a dependency no reviewer has judged",
@@ -718,17 +718,17 @@
   }
 
   // One arrowhead per role: a filled arrow for uses, a hollow triangle for
-  // implementing a contract (as in UML), an open arrow for wiring, a
-  // diamond for full injection and a ring for adapted injection.
+  // implementing a contract (as in UML), an open arrow for wiring and a
+  // filled arrow for each injection, so the receiving end is plain.
   function markers() {
     const defs = svg("defs");
     const shapes = {
       supplies: ["M0,0 L8,4 L0,8 z", "head-supplies"],
       uses: ["M0,0 L8,4 L0,8 z", "head-uses"],
       implements: ["M0.5,0.5 L8,4 L0.5,7.5 z", "head-implements"],
-      adapts: ["M0.5,4 a3.5,3.5 0 1,0 7,0 a3.5,3.5 0 1,0 -7,0 z", "head-adapts"],
+      adapts: ["M0,0 L8,4 L0,8 z", "head-adapts"],
       wires: ["M0,0 L8,4 L0,8", "head-wires"],
-      injects: ["M0,4 L4,0.5 L8,4 L4,7.5 z", "head-injects"],
+      injects: ["M0,0 L8,4 L0,8 z", "head-injects"],
       incidental: ["M0,0 L8,4 L0,8", "head-incidental"],
       other: ["M0,0 L8,4 L0,8 z", "head-other"],
       unreviewed: ["M0,0 L8,4 L0,8 z", "head-unreviewed"],

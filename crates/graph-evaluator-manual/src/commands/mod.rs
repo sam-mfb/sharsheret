@@ -181,10 +181,10 @@ Work in this order:
    relationships they show, or set a route aside with a reason. One
    relationship can cite routes from several pieces. A relationship needs
    only the routes that show it, not every route of the same kind. The
-   kinds, with the two modules each relates (A -> B, where A's code uses B):
+   kinds, with the direction the map draws each one's arrow:
 {kinds}
    Two modules can have several relationships, such as full-injection and
-   direct-use when a module both uses an implementation and passes it on.
+   direct-use when the receiving module also uses the implementation.
 
 A large project has far more routes than anyone can judge one by one. Every
 module decision and the cluster list matter most. Then judge the pieces

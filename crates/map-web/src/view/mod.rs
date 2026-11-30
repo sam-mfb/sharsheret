@@ -743,23 +743,26 @@ fn status_slug<D>(status: &Status<D>) -> &'static str {
 }
 
 /// The arrows for a dependency from `from` to `to` with these role slugs.
+/// The dependency runs from the module whose code uses the other.
 ///
 /// Roles that say the user takes something from the module it uses (direct
 /// use, implements, incidental, other and unreviewed) share one arrow, drawn
 /// from the used module to its user. They read the same way, so their
 /// strokes run side by side under one head.
 ///
-/// Roles that say a module hands something to another (wires,
-/// full-injection, adapted-injection and supplies-input) each get an arrow
-/// of their own, drawn from `from` to `to`: from the module that receives an
-/// implementation to its implementer for wires, and from the module that
-/// passes the implementation or value to the module that receives it for
-/// the rest. Each is a separate claim about where an implementation or value
-/// goes, and the delivery lines follow them one at a time, so none shares a
-/// head with another role.
+/// Roles that say an implementation or value moves from one module to
+/// another (wires, full-injection, adapted-injection and supplies-input)
+/// each get an arrow of their own, drawn the way it moves. Wires runs from
+/// the implementer to the module that receives the implementation, which is
+/// the dependency's `to` to its `from`. The others run from the module that
+/// passes the implementation or value to the module that receives it, which
+/// is `from` to `to`. So an implementation's arrows follow it: implementer,
+/// then the module that wires it, then each module it is injected into.
+/// Each is a separate claim about where something goes, and the delivery
+/// lines follow them one at a time, so none shares a head with another role.
 pub fn arrows(from: &str, to: &str, roles: &[String]) -> Vec<Arrow> {
-    let hands_on = |role: &String| HANDING_ROLES.contains(&role.as_str());
-    let uses: Vec<String> = roles.iter().filter(|r| !hands_on(r)).cloned().collect();
+    let moves = |role: &String| MOVING_ROLES.contains(&role.as_str());
+    let uses: Vec<String> = roles.iter().filter(|r| !moves(r)).cloned().collect();
     let mut arrows = vec![];
     if !uses.is_empty() {
         arrows.push(Arrow {
@@ -768,18 +771,24 @@ pub fn arrows(from: &str, to: &str, roles: &[String]) -> Vec<Arrow> {
             head: from.into(),
         });
     }
-    for role in roles.iter().filter(|r| hands_on(r)) {
+    for role in roles.iter().filter(|r| moves(r)) {
+        let (tail, head) = if role == "wires" {
+            (to, from)
+        } else {
+            (from, to)
+        };
         arrows.push(Arrow {
             roles: vec![role.clone()],
-            tail: from.into(),
-            head: to.into(),
+            tail: tail.into(),
+            head: head.into(),
         });
     }
     arrows
 }
 
-/// The slugs of the roles in which a module hands something to another.
-const HANDING_ROLES: [&str; 4] = ["wires", "injects", "adapts", "supplies"];
+/// The slugs of the roles in which an implementation or value moves from one
+/// module to another.
+const MOVING_ROLES: [&str; 4] = ["wires", "injects", "adapts", "supplies"];
 
 /// A role in words, as the panel names it.
 fn role_words(role: &UseRole) -> String {

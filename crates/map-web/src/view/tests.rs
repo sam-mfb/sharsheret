@@ -753,7 +753,7 @@ fn a_pair_with_full_injection_and_direct_use_has_two_arrows() {
 }
 
 #[test]
-fn use_roles_share_an_arrow_and_each_handing_role_has_its_own() {
+fn use_roles_share_an_arrow_and_each_moving_role_has_its_own() {
     let map = stray_to_core_judged(
         UseRole::Wires,
         vec![
@@ -769,7 +769,7 @@ fn use_roles_share_an_arrow_and_each_handing_role_has_its_own() {
         edge.arrows,
         [
             arrow(&["incidental", "implements"], "core", "stray"),
-            arrow(&["wires"], "stray", "core"),
+            arrow(&["wires"], "core", "stray"),
             arrow(&["adapts"], "stray", "core"),
             arrow(&["supplies"], "stray", "core"),
         ]
@@ -812,4 +812,16 @@ fn an_update_draws_the_arrows_of_its_new_roles() {
             arrow(&["injects"], "stray", "core"),
         ]
     );
+}
+
+#[test]
+fn an_implementation_s_arrows_follow_it_from_implementer_to_each_receiver() {
+    // keymode implements; program wires it from keymode, then injects it in
+    // full into server, which injects it in full into mcp.
+    let wires = arrows("program", "keymode", &["wires".into()]);
+    let first = arrows("program", "server", &["injects".into()]);
+    let second = arrows("server", "mcp", &["injects".into()]);
+    assert_eq!(wires, [arrow(&["wires"], "keymode", "program")]);
+    assert_eq!(first, [arrow(&["injects"], "program", "server")]);
+    assert_eq!(second, [arrow(&["injects"], "server", "mcp")]);
 }
