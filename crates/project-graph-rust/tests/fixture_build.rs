@@ -22,29 +22,39 @@ fn work() -> PathBuf {
     Path::new(env!("CARGO_TARGET_TMPDIR")).join("project-graph-rust")
 }
 
+/// The driver, built once for all tests.
+fn driver() -> &'static Path {
+    static DRIVER: OnceLock<PathBuf> = OnceLock::new();
+    DRIVER.get_or_init(|| {
+        build_driver(PINNED_TOOLCHAIN, &work().join("driver")).expect("driver builds")
+    })
+}
+
+/// Graphs the fixture for `target`, keeping its build output under `name`.
+fn graph_of(name: &str, target: &str) -> ProjectGraph {
+    let grapher = RustGrapher::new(
+        ToolchainCargo {
+            toolchain: PINNED_TOOLCHAIN.into(),
+            driver: driver().to_path_buf(),
+            work_dir: work().join(name),
+        },
+        RustGrapherSettings {
+            excluded: EXCLUDED.iter().map(|c| c.to_string()).collect(),
+        },
+    );
+    grapher
+        .build_graph(&BuildSelection {
+            root: fixture(),
+            target: target.into(),
+            configuration: "default features".into(),
+        })
+        .expect("the fixture graphs")
+}
+
 /// The fixture's `app` binary, graphed once for all tests.
 fn graph() -> &'static ProjectGraph {
     static GRAPH: OnceLock<ProjectGraph> = OnceLock::new();
-    GRAPH.get_or_init(|| {
-        let driver = build_driver(PINNED_TOOLCHAIN, &work().join("driver")).expect("driver builds");
-        let grapher = RustGrapher::new(
-            ToolchainCargo {
-                toolchain: PINNED_TOOLCHAIN.into(),
-                driver,
-                work_dir: work().join("app"),
-            },
-            RustGrapherSettings {
-                excluded: EXCLUDED.iter().map(|c| c.to_string()).collect(),
-            },
-        );
-        grapher
-            .build_graph(&BuildSelection {
-                root: fixture(),
-                target: "app/bin:app".into(),
-                configuration: "default features".into(),
-            })
-            .expect("the fixture graphs")
-    })
+    GRAPH.get_or_init(|| graph_of("app", "app/bin:app"))
 }
 
 fn item(id: &str) -> Endpoint {
@@ -85,12 +95,66 @@ fn every_package_in_the_build_is_a_module_with_its_unit() {
         ]
     );
     let gaps: Vec<_> = graph.gaps.iter().map(|g| g.reason.as_str()).collect();
-    assert_eq!(gaps.len(), 1, "only the exclusion: {gaps:?}");
+    assert_eq!(gaps.len(), 3, "{gaps:?}");
+    assert_eq!(
+        gaps[..2],
+        [
+            "Workspace crate `tool` is left out: the build of `app/bin:app` does not reach it.",
+            "Workspace crate `scratch` is left out: the build of `app/bin:app` does not reach it.",
+        ]
+    );
     assert!(
-        gaps[0].starts_with(
+        gaps[2].starts_with(
             "Routes that start in the excluded packages std, core, alloc are left out: "
         ),
         "{gaps:?}"
+    );
+}
+
+#[test]
+fn two_programs_give_one_graph_that_holds_each_shared_crate_once() {
+    let graph = graph_of("app-and-tool", "app,tool");
+    assert_eq!(graph.build.target, "app,tool");
+    assert_eq!(graph.build.project, "fixture");
+    // `supplier` is reached by both programs, `consumer` by `app` only.
+    assert_eq!(
+        graph
+            .modules
+            .keys()
+            .map(|m| m.0.as_str())
+            .collect::<Vec<_>>(),
+        ["app", "consumer", "supplier", "tool"]
+    );
+    assert_eq!(
+        graph.units.keys().map(|u| u.0.as_str()).collect::<Vec<_>>(),
+        [
+            "app/bin:app",
+            "consumer/lib:consumer",
+            "supplier/lib:supplier",
+            "tool/bin:tool"
+        ]
+    );
+    let supplier = Endpoint::Module(ModuleId("supplier".into()));
+    let mut users: Vec<&str> = graph
+        .facts
+        .values()
+        .filter(|f| f.kind == FactKind::DeclaredDependency && f.object == supplier)
+        .filter_map(|f| match &f.subject {
+            Endpoint::Module(m) => Some(m.0.as_str()),
+            _ => None,
+        })
+        .collect();
+    users.sort();
+    assert_eq!(users, ["app", "consumer", "tool"]);
+    let unreached: Vec<_> = graph
+        .gaps
+        .iter()
+        .filter(|g| g.reason.starts_with("Workspace crate"))
+        .map(|g| g.reason.as_str())
+        .collect();
+    assert_eq!(
+        unreached,
+        ["Workspace crate `scratch` is left out: the build of `app`, `tool` does not reach it."]
     );
 }
 

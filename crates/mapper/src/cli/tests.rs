@@ -85,6 +85,22 @@ fn map_args(extra: &[&str]) -> Vec<String> {
 }
 
 #[test]
+fn a_repeated_target_is_one_target_joined_with_commas() {
+    let Command::Map(command) = parse(map_args(&[
+        "--target",
+        "tool",
+        "--target",
+        "app",
+        "--evaluator",
+        "llm",
+    ]))
+    .unwrap() else {
+        panic!("a map command")
+    };
+    assert_eq!(command.selection.target, "lib,tool,app");
+}
+
+#[test]
 fn the_manual_evaluator_takes_its_workbook() {
     let evaluator = |extra: &[&str]| {
         let args = [&["--evaluator", "manual", "--workbook", "wb"], extra].concat();

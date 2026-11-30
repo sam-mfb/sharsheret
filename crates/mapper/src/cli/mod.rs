@@ -166,9 +166,11 @@ struct MapArgs {
     /// for TypeScript, none. `--exclude ''` keeps every route.
     #[arg(long)]
     exclude: Option<String>,
-    /// The build target, in the terms of the language's build tool.
-    #[arg(long)]
-    target: String,
+    /// The build target, in the terms of the language's build tool. Given
+    /// more than once, the values are joined with commas into one target,
+    /// which the Rust grapher reads as several packages built together.
+    #[arg(long, required = true)]
+    target: Vec<String>,
     /// The settings that select the build, such as features or a platform.
     #[arg(long)]
     configuration: String,
@@ -289,7 +291,7 @@ impl MapArgs {
         Ok(MapCommand {
             selection: BuildSelection {
                 root: self.root,
-                target: self.target,
+                target: self.target.join(","),
                 configuration: self.configuration,
             },
             language,

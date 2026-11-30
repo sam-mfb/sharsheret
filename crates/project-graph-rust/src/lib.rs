@@ -3,9 +3,10 @@
 //! The project's own crates are compiled with a rustc wrapper (the driver in
 //! `driver/`) that records items, `use` items, paths into other crates, trait
 //! impls and calls. This crate turns those records into the graph. Modules
-//! are the workspace's packages. Facts are kept when they cross from one
-//! module to another or into a crate outside the workspace, including the
-//! toolchain's own crates such as `std`.
+//! are the workspace's packages that the build compiles. A workspace package
+//! the build does not reach is a coverage gap with no unit instead. Facts are
+//! kept when they cross from one module to another or into a crate outside
+//! the workspace, including the toolchain's own crates such as `std`.
 //!
 //! Every such fact is also a route of one hop, from the thing used to its
 //! user. A call through a trait object or generic receiver also gets traced
@@ -39,11 +40,20 @@
 //!
 //! [`BuildSelection::target`] is a package name, optionally with one target
 //! as `package/kind:name`, where kind is `lib`, `bin`, `test`, `example` or
-//! `bench`. For example `app` or `app/bin:app`.
+//! `bench`. For example `app` or `app/bin:app`. It can also be several
+//! package names separated by commas, with no spaces, such as `app,tool`.
+//! The grapher then checks them together in one Cargo invocation. A crate
+//! that several of them reach is one module, and each crate is compiled
+//! once. Cargo unifies features across the packages it selects together, so
+//! a shared crate is built with every feature any of them enables, which can
+//! differ from each package built alone. Each unit's `features` setting
+//! records what was built. The graph's project is then the workspace
+//! directory's name instead of the package's.
 //!
 //! [`BuildSelection::configuration`] is `default features`, or Cargo flags
 //! from this list: `--features <list>`, `--no-default-features`,
-//! `--all-features`, `--target <triple>`.
+//! `--all-features`, `--target <triple>`. It applies to every selected
+//! package. Cargo's `package/feature` form gives a feature to one of them.
 
 mod assemble;
 mod cargo;
@@ -102,33 +112,46 @@ impl<C: Cargo> RustGrapher<C> {
 impl<C: Cargo> ProjectGrapher for RustGrapher<C> {
     fn build_graph(&self, selection: &BuildSelection) -> Result<ProjectGraph, GraphingError> {
         let args = selection::cargo_args(selection)?;
+        let packages = selection::packages(selection)?;
         let workspace = metadata::parse(&self.cargo.metadata(&selection.root)?)?;
-        let package = selection::package(selection);
-        if !workspace.members.iter().any(|m| m.name == package) {
-            return Err(GraphingError {
-                message: format!("`{package}` is not a package in this workspace"),
-            });
+        for package in &packages {
+            if !workspace.members.iter().any(|m| m.name == *package) {
+                return Err(GraphingError {
+                    message: format!("`{package}` is not a package in this workspace"),
+                });
+            }
         }
         let revision = self.cargo.revision(&selection.root)?;
         let names: Vec<String> = workspace.members.iter().map(|m| m.name.clone()).collect();
         let crates = self.cargo.compile(&selection.root, &args, &names)?;
         // A build that compiled nothing through the driver, for example
         // because Cargo found it up to date, would give an empty graph.
-        let compiled = crates.iter().any(|records| {
-            matches!(records.first(), Some(Record::Unit(unit)) if unit.package == package)
-        });
-        if !compiled {
-            return Err(GraphingError {
-                message: format!("the build produced no records for `{package}`"),
+        for package in &packages {
+            let compiled = crates.iter().any(|records| {
+                matches!(records.first(), Some(Record::Unit(unit)) if unit.package == *package)
             });
+            if !compiled {
+                return Err(GraphingError {
+                    message: format!("the build produced no records for `{package}`"),
+                });
+            }
         }
+        let project = match packages.as_slice() {
+            [one] => one.to_string(),
+            // Several programs share the workspace, so it names the project.
+            _ => workspace
+                .root
+                .file_name()
+                .map_or_else(|| packages.join(","), |n| n.to_string_lossy().into_owned()),
+        };
         let mut graph = assemble::graph(
             &workspace,
             &crates,
             assemble::Snapshot {
-                project: package.to_string(),
+                project,
                 source_revision: revision,
                 target: selection.target.clone(),
+                targets: selection.target.split(',').map(String::from).collect(),
                 configuration: selection.configuration.clone(),
             },
         );
