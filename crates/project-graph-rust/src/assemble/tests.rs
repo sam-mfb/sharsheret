@@ -168,6 +168,7 @@ fn snapshot() -> Snapshot {
         project: "consumer".into(),
         source_revision: "abc".into(),
         target: "consumer".into(),
+        targets: vec!["consumer".into()],
         configuration: "default features".into(),
     }
 }
@@ -203,6 +204,30 @@ fn packages_are_modules_and_compiled_crates_are_units() {
         graph
             .items
             .contains_key(&ItemId("supplier/lib:supplier::Backups::write".into()))
+    );
+}
+
+#[test]
+fn a_workspace_package_the_build_did_not_compile_is_a_gap_not_a_module() {
+    let mut workspace = workspace();
+    workspace.members.push(Member {
+        name: "scratch".into(),
+        root: "scratch".into(),
+        dependencies: BTreeMap::new(),
+    });
+    let graph = graph(&workspace, &crates(), snapshot());
+    assert!(!graph.modules.contains_key(&ModuleId("scratch".into())));
+    assert_eq!(graph.modules.len(), 2);
+    let gap = graph
+        .gaps
+        .iter()
+        .find(|g| g.reason.contains("`scratch`"))
+        .expect("a gap for the unreached package");
+    assert_eq!(gap.unit, None);
+    assert_eq!(gap.site, None);
+    assert_eq!(
+        gap.reason,
+        "Workspace crate `scratch` is left out: the build of `consumer` does not reach it."
     );
 }
 

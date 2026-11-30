@@ -6,7 +6,7 @@
 
 ```sh
 sst map <root> --language <rust|typescript> [--cache <dir>] [--exclude <list>] \
-    --target <target> --configuration <settings> \
+    --target <target> [--target <target> ...] --configuration <settings> \
     --evaluator <manual|llm> [--workbook <dir>] [--agent <none|wait|claude>] \
     [--layers <list> | --draft <draft.toml>] \
     --out <map.toml> [--page <map.html>] [--serve <address>]
@@ -18,7 +18,7 @@ sst map <root> --language <rust|typescript> [--cache <dir>] [--exclude <list>] \
 | `--language` | Selects the grapher: project-graph-rust or project-graph-typescript. |
 | `--cache` | For Rust: where the grapher keeps its rustc driver and build output between runs. Without it, `<root>/target/sst`. The first run builds the driver, which takes about a minute. |
 | `--exclude` | Outside crates or packages whose routes the graph leaves out, separated by commas. It replaces the default list. For Rust the default is `std`, `core`, `alloc`, `thiserror`, `futures`, `serde`, `serde_json`, `tokio` and `tokio-util`: the toolchain and the crates that shape the language in our Rust principles. For TypeScript it is empty. `--exclude ''` keeps every route. The graph and the map's page record the list and how many routes and facts it removed, as a coverage gap. |
-| `--target`, `--configuration` | The build to analyze, in the grapher's terms. For Rust, the target is a package, optionally with one target as `package/bin:name`, and the configuration is `default features` or Cargo flags such as `--features x`. For TypeScript, the target is the tsconfig file, relative to the root, and the configuration is `tsconfig`. |
+| `--target`, `--configuration` | The build to analyze, in the grapher's terms. For Rust, the target is a package, optionally with one target as `package/bin:name`, and the configuration is `default features` or Cargo flags such as `--features x`. For TypeScript, the target is the tsconfig file, relative to the root, and the configuration is `tsconfig`. `--target` can be given more than once; `sst map` joins the values with commas into one target, as in `--target kkt --target kkt-keymode`, which is the same as `--target kkt,kkt-keymode`. The Rust grapher reads that as several packages built together; see below. The TypeScript grapher refuses it. |
 | `--evaluator` | Who judges the graph. `manual` needs `--workbook`. `llm` asks Claude and needs `ANTHROPIC_API_KEY`; without it, `sst map` stops before analysis. |
 | `--agent` | For `manual`: who answers while `sst map` runs. `none` (the default when the option is left out) stops after writing the workbook. `wait` shows the request and checks every 5 seconds for a submission, for up to 4 hours. `claude` runs Claude Code in the project directory; `sst` must be on `PATH` for it to run `sst eval`. |
 | `--layers` | Fixes the map's layers in advance, from top to bottom, separated by commas. The first layer holds the program, which uses the others, and the last the foundations. The evaluator then names one of these layers for each module it judges, and defers, with a reason, a module that fits none. Without `--layers` or `--draft`, the evaluator proposes the layers. |
@@ -28,6 +28,14 @@ sst map <root> --language <rust|typescript> [--cache <dir>] [--exclude <list>] \
 | `--serve` | Also serve the page at this address, such as `127.0.0.1:8080`, until stopped. |
 
 Problems the map builder finds while joining the evaluation to the graph are printed as notes. The map is built without them.
+
+### Several Rust programs in one map
+
+A Rust workspace with several programs can be mapped in one run by naming each program's package, such as `--target kkt --target kkt-keymode`. Each must be a bare package name. The grapher runs one `cargo check -p kkt -p kkt-keymode`, so a crate that several programs use is one module on the map, built once. The configuration applies to every package; Cargo's `package/feature` form, as in `--features kkt/tls`, gives a feature to one of them. Cargo builds a shared crate with every feature any of the selected packages enables. So the map describes the programs built together, which can differ from each program built alone. Each build unit records the features it was built with. The map's target reads `kkt,kkt-keymode`, and its project is the workspace directory's name.
+
+A workspace package that none of the selected targets reaches is not a module. The map's gaps list names it and says that the build of the selected targets does not reach it. To include it, add a target that uses it.
+
+There is no option to map the whole workspace. Naming the programs records which ones the map describes. A whole-workspace build would also take in scratch and test-only crates as if they were part of the architecture.
 
 ## `sst show`
 

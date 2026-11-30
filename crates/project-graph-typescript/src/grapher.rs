@@ -12,8 +12,9 @@ pub const AS_WRITTEN: &str = "tsconfig";
 /// Builds the graph for an npm workspace of TypeScript packages.
 ///
 /// A selection's `target` is the tsconfig file, relative to the project
-/// root, that names the source files and compiler options. Its
-/// `configuration` must be [`AS_WRITTEN`].
+/// root, that names the source files and compiler options. It names one
+/// file, so a target with a comma, such as `sst map` makes from a repeated
+/// `--target`, is refused. Its `configuration` must be [`AS_WRITTEN`].
 ///
 /// The revision comes from the injected [`SourceRevision`]. When it reports
 /// that the source is not under version control, the revision is
@@ -51,6 +52,14 @@ impl ProjectGrapher for TypeScriptGrapher {
                 message: format!(
                     "the TypeScript grapher reads the tsconfig as written; configuration must be \"{AS_WRITTEN}\", not \"{}\"",
                     selection.configuration
+                ),
+            });
+        }
+        if selection.target.contains(',') {
+            return Err(GraphingError {
+                message: format!(
+                    "the TypeScript grapher takes one tsconfig file as its target, not the list \"{}\"",
+                    selection.target
                 ),
             });
         }

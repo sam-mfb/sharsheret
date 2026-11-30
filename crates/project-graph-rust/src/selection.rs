@@ -1,18 +1,53 @@
 //! Turns a `BuildSelection` into the Cargo flags that select the same build.
+//! Several packages are checked together in one Cargo invocation, so Cargo
+//! builds each crate they share once, with the features they enable between
+//! them.
 
 use project_graph::{BuildSelection, GraphingError};
 
-/// The package the selection names.
-pub fn package(selection: &BuildSelection) -> &str {
-    selection
-        .target
-        .split_once('/')
-        .map_or(selection.target.as_str(), |(package, _)| package)
+/// The packages the selection names, in the order given. The target is one
+/// package, optionally with one of its targets as `package/kind:name`, or
+/// several package names separated by commas.
+pub fn packages(selection: &BuildSelection) -> Result<Vec<&str>, GraphingError> {
+    let target = selection.target.as_str();
+    if !target.contains(',') {
+        let package = target
+            .split_once('/')
+            .map_or(target, |(package, _)| package);
+        return Ok(vec![package]);
+    }
+    let mut packages: Vec<&str> = Vec::new();
+    for package in target.split(',') {
+        let refuse = |why: &str| GraphingError {
+            message: format!("target `{target}`: {why}"),
+        };
+        if package.is_empty() || package.trim() != package {
+            return Err(refuse(
+                "each package name in a list must be non-empty, without spaces",
+            ));
+        }
+        if package.contains('/') {
+            return Err(refuse(&format!(
+                "`{package}`: a list of several targets takes package names only, \
+                 since Cargo would apply a `kind:name` target to every package"
+            )));
+        }
+        if packages.contains(&package) {
+            return Err(refuse(&format!("`{package}` is named twice")));
+        }
+        packages.push(package);
+    }
+    Ok(packages)
 }
 
 pub fn cargo_args(selection: &BuildSelection) -> Result<Vec<String>, GraphingError> {
-    let mut args = vec!["-p".to_string(), package(selection).to_string()];
-    if let Some((_, target)) = selection.target.split_once('/') {
+    let mut args: Vec<String> = packages(selection)?
+        .into_iter()
+        .flat_map(|package| ["-p".to_string(), package.to_string()])
+        .collect();
+    if !selection.target.contains(',')
+        && let Some((_, target)) = selection.target.split_once('/')
+    {
         args.extend(target_args(target)?);
     }
     args.extend(configuration_args(&selection.configuration)?);
@@ -109,6 +144,27 @@ mod tests {
             cargo_args(&selection("app/lib:app", "default features")).unwrap()[2],
             "--lib"
         );
+    }
+
+    #[test]
+    fn several_packages_are_selected_together_with_one_configuration() {
+        assert_eq!(
+            cargo_args(&selection("tool,app", "--features app/tls")).unwrap(),
+            ["-p", "tool", "-p", "app", "--features", "app/tls"]
+        );
+    }
+
+    #[test]
+    fn a_list_of_packages_refuses_kind_targets_repeats_and_empty_names() {
+        let refused = |target: &str| {
+            cargo_args(&selection(target, "default features"))
+                .unwrap_err()
+                .message
+        };
+        assert!(refused("app/bin:app,tool").contains("package names only"));
+        assert!(refused("app,tool,app").contains("`app` is named twice"));
+        assert!(refused("app,,tool").contains("non-empty"));
+        assert!(refused("app, tool").contains("without spaces"));
     }
 
     #[test]

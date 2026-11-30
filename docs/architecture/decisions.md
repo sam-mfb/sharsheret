@@ -51,6 +51,12 @@ A `ProjectGraph` records receiver bounds separately from witnessed handoffs. A r
 
 `project-graph-typescript` reads an npm workspace, one module per package, with the build selected by a tsconfig. It runs the TypeScript checker in a Node child process. The child uses the TypeScript 6 API through a small interface of our own, so the move to TypeScript 7 changes one file. It prints items, facts and receiver links as JSON Lines, and the Rust crate assembles the graph. It traces value routes with `route-grapher`, the shared tracer that `project-graph-rust` also uses.
 
+## What the build reaches
+
+A map covers the selected build, not every package in the source. The Rust grapher makes a module of each workspace package that the build compiles. A workspace package it does not compile has no evidence behind it, so it is not a module. The graph records it as a coverage gap with no unit, whose reason names the package and says that the build of the selected target does not reach it. The map's gaps list shows it, so a reader can tell a package outside the build from one that uses nothing.
+
+One Rust map can cover several programs of a workspace. `sst map` takes `--target` more than once and joins the values with commas. The comma list is the Rust grapher's own target syntax, so the `BuildSelection` contract is unchanged. The grapher builds the listed packages in one Cargo invocation. A crate that several programs reach is one module and one unit, not one per program. Cargo unifies features across the packages it builds together, so the map describes the programs built together. Separate builds per program were rejected: a crate built twice with different features would give one module two units and two sets of items, and combining them would need a rule of its own. There is no whole-workspace option. Naming the programs records which ones a map describes, and a package they do not reach shows in the gaps list.
+
 ## Layers
 
 A map's layers run from top to bottom. The first layer holds the program, which uses the others; the last holds the foundations, which use none of them. A module's layer normally sits at or above every layer it uses. `Clusters` in `graph-evaluator` and `Layers` in `project-map` carry this order. The evaluators' checks warn, without refusing the answer, when a module uses a module in a layer listed above its own. A use here is a fact whose subject uses its object, the same rule `map-builder` follows to draw an arrow.

@@ -5,9 +5,24 @@ use std::cell::RefCell;
 use std::path::PathBuf;
 
 /// Stands in for Cargo: answers with the fixture's metadata and fixed records,
-/// and remembers how it was asked to compile.
+/// and remembers how it was asked to compile. `app` is compiled with calls;
+/// each package in `bare` is compiled with no records beyond its unit.
 struct FakeCargo {
     compiled: RefCell<Vec<(Vec<String>, Vec<String>)>>,
+    bare: Vec<&'static str>,
+}
+
+fn bare_unit(package: &str) -> Vec<Record> {
+    vec![Record::Unit(r::UnitRecord {
+        package: package.into(),
+        crate_name: package.into(),
+        crate_id: format!("{package}-id"),
+        crate_types: vec!["lib".into()],
+        test: false,
+        features: vec![],
+        target_triple: "aarch64-unknown-linux-gnu".into(),
+        externs: vec![],
+    })]
 }
 
 impl Cargo for FakeCargo {
@@ -34,7 +49,8 @@ impl Cargo for FakeCargo {
             path: path.into(),
             name: format!("{crate_name}{path}"),
         };
-        Ok(vec![vec![
+        let mut crates: Vec<Vec<Record>> = self.bare.iter().map(|p| bare_unit(p)).collect();
+        crates.push(vec![
             Record::Unit(r::UnitRecord {
                 package: "app".into(),
                 crate_name: "app".into(),
@@ -72,7 +88,8 @@ impl Cargo for FakeCargo {
                     hi: 4,
                 },
             }),
-        ]])
+        ]);
+        Ok(crates)
     }
 }
 
@@ -81,9 +98,15 @@ fn grapher() -> RustGrapher<FakeCargo> {
 }
 
 fn excluding(crates: &[&str]) -> RustGrapher<FakeCargo> {
+    compiling(&["consumer", "supplier"], crates)
+}
+
+/// A grapher whose build compiles `app` and the packages in `bare`.
+fn compiling(bare: &[&'static str], crates: &[&str]) -> RustGrapher<FakeCargo> {
     RustGrapher::new(
         FakeCargo {
             compiled: RefCell::new(Vec::new()),
+            bare: bare.to_vec(),
         },
         RustGrapherSettings {
             excluded: crates.iter().map(|c| c.to_string()).collect(),
@@ -147,7 +170,9 @@ fn the_pinned_toolchain_is_the_repository_toolchain() {
 
 #[test]
 fn a_build_that_produced_no_records_for_the_package_is_an_error() {
-    let error = grapher().build_graph(&selection("consumer")).unwrap_err();
+    let error = compiling(&[], &[])
+        .build_graph(&selection("consumer"))
+        .unwrap_err();
     assert!(error.message.contains("no records for `consumer`"));
 }
 
@@ -207,4 +232,73 @@ fn the_graph_id_names_the_excluded_crates() {
         id(&["std", "core"]),
         "app@abc+local-changes app/bin:app [default features] excluding std,core"
     );
+}
+
+#[test]
+fn workspace_packages_the_build_does_not_reach_are_gaps_not_modules() {
+    let graph = compiling(&["consumer"], &[])
+        .build_graph(&selection("app"))
+        .unwrap();
+    assert_eq!(
+        graph
+            .modules
+            .keys()
+            .map(|m| m.0.as_str())
+            .collect::<Vec<_>>(),
+        ["app", "consumer"]
+    );
+    let reasons: Vec<&str> = graph.gaps.iter().map(|g| g.reason.as_str()).collect();
+    assert_eq!(
+        reasons,
+        ["Workspace crate `supplier` is left out: the build of `app` does not reach it."]
+    );
+    assert!(graph.gaps.iter().all(|g| g.unit.is_none()));
+}
+
+#[test]
+fn several_packages_are_checked_together_and_the_workspace_names_the_project() {
+    let grapher = compiling(&["consumer", "supplier"], &[]);
+    let graph = grapher.build_graph(&selection("app,consumer")).unwrap();
+    assert!(selection("app,consumer").describes(&graph.build));
+    assert_eq!(graph.build.project, "work");
+    assert_eq!(
+        graph
+            .modules
+            .keys()
+            .map(|m| m.0.as_str())
+            .collect::<Vec<_>>(),
+        ["app", "consumer", "supplier"]
+    );
+    assert_eq!(graph.units.len(), 3);
+    assert!(graph.gaps.is_empty(), "{:?}", graph.gaps);
+    let compiled = grapher.cargo.compiled.borrow();
+    assert_eq!(compiled.len(), 1, "one Cargo invocation");
+    assert_eq!(compiled[0].0, ["-p", "app", "-p", "consumer"]);
+}
+
+#[test]
+fn a_gap_names_every_selected_package_as_given() {
+    let graph = compiling(&["consumer"], &[])
+        .build_graph(&selection("consumer,app"))
+        .unwrap();
+    assert_eq!(
+        graph.gaps[0].reason,
+        "Workspace crate `supplier` is left out: the build of `consumer`, `app` does not reach it."
+    );
+}
+
+#[test]
+fn each_package_in_a_list_must_be_in_the_workspace_and_produce_records() {
+    let grapher = grapher();
+    let error = grapher.build_graph(&selection("app,clock")).unwrap_err();
+    assert!(error.message.contains("`clock` is not a package"));
+    assert!(grapher.cargo.compiled.borrow().is_empty());
+    let error = compiling(&["supplier"], &[])
+        .build_graph(&selection("app,consumer"))
+        .unwrap_err();
+    assert!(error.message.contains("no records for `consumer`"));
+    let error = grapher
+        .build_graph(&selection("app/bin:app,consumer"))
+        .unwrap_err();
+    assert!(error.message.contains("package names only"));
 }

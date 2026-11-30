@@ -1,7 +1,9 @@
 //! Turns the driver's records into a `ProjectGraph`. Pure: no files, no
 //! processes.
 //!
-//! - Each workspace package is a module. Each compiled crate is a unit.
+//! - Each workspace package the build compiled is a module. A package it
+//!   did not compile is a coverage gap with no unit. Each compiled crate is
+//!   a unit.
 //! - A definition in a compiled crate becomes an item, or the nearest
 //!   enclosing item for closures, fields and the like. A definition in a
 //!   third-party crate becomes an external endpoint. So does a definition
@@ -29,6 +31,8 @@ pub struct Snapshot {
     pub project: String,
     pub source_revision: String,
     pub target: String,
+    /// The packages `target` names, in the order given.
+    pub targets: Vec<String>,
     pub configuration: String,
 }
 
@@ -44,19 +48,7 @@ pub fn graph(workspace: &Workspace, crates: &[Vec<r::Record>], snapshot: Snapsho
             target: snapshot.target,
             configuration: snapshot.configuration,
         },
-        modules: workspace
-            .members
-            .iter()
-            .map(|m| {
-                (
-                    ModuleId(m.name.clone()),
-                    Module {
-                        name: m.name.clone(),
-                        root: m.root.clone(),
-                    },
-                )
-            })
-            .collect(),
+        modules: BTreeMap::new(),
         units: BTreeMap::new(),
         items: BTreeMap::new(),
         facts: BTreeMap::new(),
@@ -64,6 +56,34 @@ pub fn graph(workspace: &Workspace, crates: &[Vec<r::Record>], snapshot: Snapsho
         gaps: Vec::new(),
     };
     let units = Units::new(crates);
+    // A workspace package is a module only when the build compiled it. The
+    // rest are coverage gaps, so the map says they were outside the build.
+    let reached: BTreeSet<&str> = units
+        .by_crate
+        .values()
+        .map(|u| u.record.package.as_str())
+        .collect();
+    for member in &workspace.members {
+        if reached.contains(member.name.as_str()) {
+            graph.modules.insert(
+                ModuleId(member.name.clone()),
+                Module {
+                    name: member.name.clone(),
+                    root: member.root.clone(),
+                },
+            );
+        } else {
+            graph.gaps.push(CoverageGap {
+                unit: None,
+                site: None,
+                reason: format!(
+                    "Workspace crate `{}` is left out: the build of {} does not reach it.",
+                    member.name,
+                    described(&snapshot.targets)
+                ),
+            });
+        }
+    }
     for (unit, records) in units.iter(crates) {
         graph.units.insert(unit.id.clone(), unit.build_unit());
         for record in records {
@@ -156,6 +176,15 @@ pub fn graph(workspace: &Workspace, crates: &[Vec<r::Record>], snapshot: Snapsho
         .map(|Ordered(fact)| (id(&fact), fact))
         .collect();
     graph
+}
+
+/// The selected targets, in backticks, as a gap's reason names them.
+fn described(targets: &[String]) -> String {
+    targets
+        .iter()
+        .map(|t| format!("`{t}`"))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// One compiled crate.

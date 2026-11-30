@@ -108,6 +108,18 @@ fn the_graph_names_the_selected_build() {
 }
 
 #[test]
+fn a_list_of_targets_is_refused() {
+    let error = grapher()
+        .build_graph(&BuildSelection {
+            root: sample_root(),
+            target: "tsconfig.json,other.json".into(),
+            configuration: AS_WRITTEN.into(),
+        })
+        .unwrap_err();
+    assert!(error.message.contains("takes one tsconfig file"));
+}
+
+#[test]
 fn another_configuration_is_refused() {
     let error = grapher().build_graph(&selection("debug")).unwrap_err();
     assert!(error.message.contains("configuration must be \"tsconfig\""));

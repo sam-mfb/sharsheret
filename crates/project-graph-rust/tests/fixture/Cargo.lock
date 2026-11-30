@@ -26,9 +26,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "scratch"
+version = "0.1.0"
+
+[[package]]
 name = "supplier"
 version = "0.1.0"
 
 [[package]]
 name = "tick"
 version = "0.1.0"
+
+[[package]]
+name = "tool"
+version = "0.1.0"
+dependencies = [
+ "supplier",
+]
