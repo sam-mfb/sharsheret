@@ -13,7 +13,7 @@
 
 use project_graph::{
     Endpoint, Fact, FactId, FactKind, Hop, ItemId, ModuleId, ReceiverBasis, Route, RouteEnd,
-    RouteId, Support,
+    RouteId, Support, UnitId,
 };
 use route_grapher::{CallLink, Flow, Trace, Use};
 use std::collections::{BTreeMap, BTreeSet};
@@ -219,32 +219,80 @@ fn is_move(kind: &FactKind) -> bool {
 
 /// One-hop routes for each fact that shows one module using another or
 /// something outside the project. `module_of` gives the module an endpoint
-/// lies in, or `None` outside the project.
+/// lies in, or `None` outside the project. `unit_module` gives the module
+/// whose source holds a build unit's facts.
+///
+/// For `Implements`, the unit's module is the user: a declared or structural
+/// implementation of a foreign interface by a local class runs from interface
+/// to class; structural coercion of a foreign class to a local interface runs
+/// from class to interface; and structural coercion in a third module joining
+/// a foreign class and a foreign interface yields one route from each to the
+/// coercing module.
 pub fn direct_routes(
     facts: &BTreeMap<FactId, Fact>,
     module_of: impl Fn(&Endpoint) -> Option<ModuleId>,
+    unit_module: impl Fn(&UnitId) -> Option<ModuleId>,
 ) -> BTreeMap<RouteId, Route> {
-    facts
-        .iter()
-        .filter(|(_, fact)| is_direct_use(&fact.kind))
-        .filter(|(_, fact)| {
-            let user = module_of(&fact.subject);
-            user.is_some() && user != module_of(&fact.object)
-        })
-        .map(|(id, fact)| {
-            let route = Route {
-                use_sites: vec![id.clone()],
-                origin: fact.object.clone(),
-                hops: vec![Hop {
-                    to: fact.subject.clone(),
-                    facts: vec![id.clone()],
-                    support: Support::Established,
-                }],
-                end: RouteEnd::ReachedUse,
+    let one_hop = |id: &FactId, origin: Endpoint, to: Endpoint| Route {
+        use_sites: vec![id.clone()],
+        origin,
+        hops: vec![Hop {
+            to,
+            facts: vec![id.clone()],
+            support: Support::Established,
+        }],
+        end: RouteEnd::ReachedUse,
+    };
+    let mut routes = BTreeMap::new();
+    for (id, fact) in facts {
+        if !is_direct_use(&fact.kind) {
+            continue;
+        }
+        if fact.kind == FactKind::Implements {
+            let Some(writer) = unit_module(&fact.unit).or_else(|| module_of(&fact.subject)) else {
+                continue;
             };
-            (RouteId(format!("use:{}", id.0)), route)
-        })
-        .collect()
+            let subject_local = module_of(&fact.subject).as_ref() == Some(&writer);
+            let object_local = module_of(&fact.object).as_ref() == Some(&writer);
+            match (subject_local, object_local) {
+                (true, true) => {}
+                (true, false) => {
+                    routes.insert(
+                        RouteId(format!("use:{}", id.0)),
+                        one_hop(id, fact.object.clone(), fact.subject.clone()),
+                    );
+                }
+                (false, true) => {
+                    routes.insert(
+                        RouteId(format!("use:{}", id.0)),
+                        one_hop(id, fact.subject.clone(), fact.object.clone()),
+                    );
+                }
+                (false, false) => {
+                    let target = Endpoint::Module(writer);
+                    routes.insert(
+                        RouteId(format!("use:{}:type", id.0)),
+                        one_hop(id, fact.subject.clone(), target.clone()),
+                    );
+                    if fact.object != fact.subject {
+                        routes.insert(
+                            RouteId(format!("use:{}:contract", id.0)),
+                            one_hop(id, fact.object.clone(), target),
+                        );
+                    }
+                }
+            }
+            continue;
+        }
+        let user = module_of(&fact.subject);
+        if user.is_some() && user != module_of(&fact.object) {
+            routes.insert(
+                RouteId(format!("use:{}", id.0)),
+                one_hop(id, fact.object.clone(), fact.subject.clone()),
+            );
+        }
+    }
+    routes
 }
 
 fn is_direct_use(kind: &FactKind) -> bool {

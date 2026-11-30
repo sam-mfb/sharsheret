@@ -738,3 +738,107 @@ fn a_stop_at_a_search_bound_keeps_its_reason() {
     };
     assert!(reason.contains("nested calls"), "{reason}");
 }
+
+#[test]
+fn impl_routes_run_from_used_endpoint_to_the_unit_writing_the_impl() {
+    let mut crates = crates();
+    crates[0].push(item("supplier", SUPPLIER, "::OsBackups", r::ItemKind::Type));
+    crates[1].extend([
+        item("consumer", CONSUMER, "::LocalBackups", r::ItemKind::Type),
+        item("consumer", CONSUMER, "::Describe", r::ItemKind::Type),
+        // Ordinary: `consumer` implements `supplier::Backups` for its own `LocalBackups`.
+        r::Record::Impl(r::ImplRecord {
+            self_type: Some(def("consumer", CONSUMER, "::LocalBackups")),
+            contract: def("supplier", SUPPLIER, "::Backups"),
+            span: span(10),
+        }),
+        // Local trait for foreign type: `consumer` implements its own `Describe` for `supplier::OsBackups`.
+        r::Record::Impl(r::ImplRecord {
+            self_type: Some(def("supplier", SUPPLIER, "::OsBackups")),
+            contract: def("consumer", CONSUMER, "::Describe"),
+            span: span(20),
+        }),
+        // Local trait for external type: `consumer` implements `Describe` for `alloc::string::String`.
+        r::Record::Impl(r::ImplRecord {
+            self_type: Some(def("alloc", "a1", "::string::String")),
+            contract: def("consumer", CONSUMER, "::Describe"),
+            span: span(30),
+        }),
+        // Both outside the unit: `consumer` writes an impl naming both `supplier::OsBackups` and `supplier::Backups`.
+        r::Record::Impl(r::ImplRecord {
+            self_type: Some(def("supplier", SUPPLIER, "::OsBackups")),
+            contract: def("supplier", SUPPLIER, "::Backups"),
+            span: span(40),
+        }),
+    ]);
+
+    let graph = graph(&workspace(), &crates, snapshot());
+    let routes_for = |subject: Endpoint, object: Endpoint| -> Vec<(Endpoint, Endpoint)> {
+        let (fact_id, _) = graph
+            .facts
+            .iter()
+            .find(|(_, f)| {
+                f.kind == FactKind::Implements && f.subject == subject && f.object == object
+            })
+            .expect("impl fact present");
+        let mut pairs: Vec<_> = graph
+            .routes
+            .values()
+            .filter(|r| r.use_sites.contains(fact_id))
+            .map(|r| (r.origin.clone(), r.hops[0].to.clone()))
+            .collect();
+        pairs.sort_by_key(|p| format!("{p:?}"));
+        pairs
+    };
+
+    // Ordinary: origin is supplier::Backups, target is consumer::LocalBackups.
+    assert_eq!(
+        routes_for(
+            item_id("consumer/lib:consumer::LocalBackups"),
+            item_id("supplier/lib:supplier::Backups"),
+        ),
+        vec![(
+            item_id("supplier/lib:supplier::Backups"),
+            item_id("consumer/lib:consumer::LocalBackups"),
+        )]
+    );
+    // Local trait for foreign type: origin is supplier::OsBackups, target is consumer::Describe.
+    assert_eq!(
+        routes_for(
+            item_id("supplier/lib:supplier::OsBackups"),
+            item_id("consumer/lib:consumer::Describe"),
+        ),
+        vec![(
+            item_id("supplier/lib:supplier::OsBackups"),
+            item_id("consumer/lib:consumer::Describe"),
+        )]
+    );
+    // Local trait for external type: origin is alloc::string::String, target is consumer::Describe.
+    assert_eq!(
+        routes_for(
+            Endpoint::External("alloc::string::String".into()),
+            item_id("consumer/lib:consumer::Describe"),
+        ),
+        vec![(
+            Endpoint::External("alloc::string::String".into()),
+            item_id("consumer/lib:consumer::Describe"),
+        )]
+    );
+    // Both outside the unit: one route from each to module consumer.
+    assert_eq!(
+        routes_for(
+            item_id("supplier/lib:supplier::OsBackups"),
+            item_id("supplier/lib:supplier::Backups"),
+        ),
+        vec![
+            (
+                item_id("supplier/lib:supplier::Backups"),
+                Endpoint::Module(ModuleId("consumer".into())),
+            ),
+            (
+                item_id("supplier/lib:supplier::OsBackups"),
+                Endpoint::Module(ModuleId("consumer".into())),
+            ),
+        ]
+    );
+}

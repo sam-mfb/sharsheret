@@ -1297,3 +1297,48 @@ fn routes_that_stay_in_one_module_end_at_the_module() {
     assert!(at_module > 0, "some outside use stays in one module");
     assert!(detailed > 0, "routes that cross modules keep their items");
 }
+
+#[test]
+fn structural_implementation_of_local_interface_for_foreign_class_routes_from_class_to_interface() {
+    let root = sample_copy("local-interface");
+    let extra = root.join("packages/app/src/local_port.ts");
+    std::fs::write(
+        &extra,
+        "import { OsBackups } from \"@sample/backup-os\";\n\
+         export interface LocalPort { write(name: string): string; }\n\
+         export function useLocal(): LocalPort { return new OsBackups(); }\n",
+    )
+    .unwrap();
+    let grapher = TypeScriptGrapher::new(
+        Box::new(NodeCollector::bundled(PathBuf::from("node"))),
+        Box::new(GitRevision { git: "git".into() }),
+        TraceLimits::STANDARD,
+        Vec::new(),
+    );
+    let mut selection = selection(AS_WRITTEN);
+    selection.root = root.clone();
+    let graph = grapher.build_graph(&selection).unwrap();
+    std::fs::remove_dir_all(&root).unwrap();
+
+    let os_backups = item(OS, "OsBackups");
+    let local_port = item("@sample/app/src/local_port.ts", "LocalPort");
+    let (fact_id, fact) = graph
+        .facts
+        .iter()
+        .find(|(_, f)| {
+            f.kind == FactKind::Implements && f.subject == os_backups && f.object == local_port
+        })
+        .expect("structural implements fact for local interface");
+    assert_eq!(
+        graph.units[&fact.unit].module,
+        ModuleId("@sample/app".into())
+    );
+    let route = graph
+        .routes
+        .values()
+        .find(|r| r.use_sites.contains(fact_id))
+        .expect("one-hop route for structural implements");
+    // Origin is the foreign class in `@sample/backup-os`; hop lands on the local interface in `@sample/app`.
+    assert_eq!(route.origin, os_backups);
+    assert_eq!(route.hops[0].to, local_port);
+}

@@ -70,3 +70,31 @@ pub fn with_count<F: FnOnce(u32, &dyn Backups) -> u32>(backups: &dyn Backups, f:
 pub fn build_with<F: FnOnce() -> Box<dyn Backups>>(make: F) -> u32 {
     make().write()
 }
+
+/// Ordinary cross-crate impl: `consumer` implements `supplier`'s `Backups`
+/// trait for its own type.
+pub struct LocalBackups;
+
+impl Backups for LocalBackups {
+    fn write(&self) -> u32 {
+        0
+    }
+}
+
+/// Local trait implemented for a foreign type: `consumer` defines `Describe`
+/// and implements it for `supplier`'s `OsBackups` (and for `String`).
+pub trait Describe {
+    fn describe(&self) -> &'static str;
+}
+
+impl Describe for store::OsBackups {
+    fn describe(&self) -> &'static str {
+        "os"
+    }
+}
+
+impl Describe for String {
+    fn describe(&self) -> &'static str {
+        "string"
+    }
+}

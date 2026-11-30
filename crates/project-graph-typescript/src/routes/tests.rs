@@ -496,7 +496,7 @@ fn a_direct_use_across_modules_is_a_route_of_one_hop() {
             ),
         ),
     ]);
-    let routes = direct_routes(&graph, module_of);
+    let routes = direct_routes(&graph, module_of, |_| None);
     let ids: Vec<_> = routes.keys().map(|r| r.0.as_str()).collect();
     assert_eq!(ids, ["use:cross", "use:outside"]);
     let route = &routes[&RouteId("use:cross".into())];
@@ -504,6 +504,69 @@ fn a_direct_use_across_modules_is_a_route_of_one_hop() {
     assert_eq!(route.hops.len(), 1);
     assert_eq!(route.hops[0].to, item("app/main"));
     assert_eq!(route.use_sites, [FactId("cross".into())]);
+}
+
+#[test]
+fn implements_direct_routes_point_from_the_used_endpoint_to_the_unit_writing_it() {
+    let impl_in = |unit: &str, subject: Endpoint, object: Endpoint| Fact {
+        unit: UnitId(unit.into()),
+        subject,
+        kind: FactKind::Implements,
+        object,
+        site: None,
+    };
+    let graph = facts(vec![
+        // Ordinary: `os` implements `api`'s interface on its own class.
+        ("ordinary", impl_in("os", item("os/Os"), item("api/Api"))),
+        // Foreign type, local interface: `app` coerces `os`'s class into `app`'s interface.
+        (
+            "local-contract",
+            impl_in("app", item("os/Os"), item("app/LocalPort")),
+        ),
+        // Both outside the writer: `app` coerces `os`'s class into `api`'s interface.
+        (
+            "third-party",
+            impl_in("app", item("os/Os"), item("api/Api")),
+        ),
+        // Same module: ignored.
+        (
+            "same",
+            impl_in("app", item("app/Mem"), item("app/LocalPort")),
+        ),
+    ]);
+    let unit_module = |unit: &UnitId| Some(ModuleId(unit.0.clone()));
+    let routes = direct_routes(&graph, module_of, unit_module);
+    let ids: Vec<_> = routes.keys().map(|r| r.0.as_str()).collect();
+    assert_eq!(
+        ids,
+        [
+            "use:local-contract",
+            "use:ordinary",
+            "use:third-party:contract",
+            "use:third-party:type",
+        ]
+    );
+    let ordinary = &routes[&RouteId("use:ordinary".into())];
+    assert_eq!(ordinary.origin, item("api/Api"));
+    assert_eq!(ordinary.hops[0].to, item("os/Os"));
+
+    let local_contract = &routes[&RouteId("use:local-contract".into())];
+    assert_eq!(local_contract.origin, item("os/Os"));
+    assert_eq!(local_contract.hops[0].to, item("app/LocalPort"));
+
+    let third_type = &routes[&RouteId("use:third-party:type".into())];
+    assert_eq!(third_type.origin, item("os/Os"));
+    assert_eq!(
+        third_type.hops[0].to,
+        Endpoint::Module(ModuleId("app".into()))
+    );
+
+    let third_contract = &routes[&RouteId("use:third-party:contract".into())];
+    assert_eq!(third_contract.origin, item("api/Api"));
+    assert_eq!(
+        third_contract.hops[0].to,
+        Endpoint::Module(ModuleId("app".into()))
+    );
 }
 
 #[test]

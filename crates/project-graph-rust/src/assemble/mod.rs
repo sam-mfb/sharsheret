@@ -9,10 +9,14 @@
 //!   third-party crate becomes an external endpoint. So does a definition
 //!   from the toolchain's own crates, such as `std`, when a fact names it;
 //!   whether those facts stay is up to the grapher's exclusion list.
-//! - A fact is kept when its object lies in another module or outside the
-//!   project. Identical facts are kept once.
-//! - Each such fact is a route of one hop: from the thing used (the fact's
-//!   object) to its user (the fact's subject).
+//! - A fact is kept when either endpoint lies outside its unit's module.
+//!   Identical facts are kept once.
+//! - Each such fact yields one-hop route(s) from the used endpoint outside the
+//!   unit's module to the user inside it (for most facts, object to subject;
+//!   for `Implements`, the `impl`'s own unit is the user, so `impl LocalTrait
+//!   for ForeignType` runs from the foreign type to the local trait, and an
+//!   `impl` naming both a foreign type and a foreign trait yields one route
+//!   from each to the unit's module).
 //! - Calls left at a trait get traced routes as well: see `routes`.
 
 mod routes;
@@ -126,20 +130,24 @@ pub fn graph(workspace: &Workspace, crates: &[Vec<r::Record>], snapshot: Snapsho
         .map(|(index, fact)| (key(&fact.0), FactId(format!("fact:{index}"))))
         .collect();
     let id = |fact: &Fact| ids[&key(fact)].clone();
-    for (index, Ordered(fact)) in facts.iter().enumerate() {
-        graph.routes.insert(
-            RouteId(format!("route:{index}")),
-            Route {
-                use_sites: vec![id(fact)],
-                origin: fact.object.clone(),
-                hops: vec![Hop {
-                    to: fact.subject.clone(),
-                    facts: vec![id(fact)],
-                    support: Support::Established,
-                }],
-                end: RouteEnd::ReachedUse,
-            },
-        );
+    let mut route_index = 0usize;
+    for Ordered(fact) in &facts {
+        for (origin, to) in direct_steps(&graph.units, &graph.items, fact) {
+            graph.routes.insert(
+                RouteId(format!("route:{route_index}")),
+                Route {
+                    use_sites: vec![id(fact)],
+                    origin,
+                    hops: vec![Hop {
+                        to,
+                        facts: vec![id(fact)],
+                        support: Support::Established,
+                    }],
+                    end: RouteEnd::ReachedUse,
+                },
+            );
+            route_index += 1;
+        }
     }
     for (index, route) in traced.iter().enumerate() {
         let use_site = id(&route.call);
@@ -489,8 +497,9 @@ fn fact(resolve: &Resolver, unit: &Unit, record: &r::Record) -> Option<Ordered> 
         | r::Record::ClosureCall(_) => return None,
     };
     let ((subject, subject_module), (object, object_module)) = (subject, object);
+    let unit_module = Some(unit.module());
     // Uses inside one module are that module's own business.
-    if object_module.is_some() && object_module == subject_module {
+    if subject_module == unit_module && object_module == unit_module {
         return None;
     }
     Some(Ordered(Fact {
@@ -500,6 +509,54 @@ fn fact(resolve: &Resolver, unit: &Unit, record: &r::Record) -> Option<Ordered> 
         object,
         site: Some(site(span, root)),
     }))
+}
+
+/// The `(origin, target)` steps for one direct-use fact's one-hop route(s).
+/// Normally the object is the thing used and the subject is its user.
+/// For `Implements`, the unit whose source holds the `impl` is the user:
+/// `impl ForeignTrait for LocalType` runs from trait to type, `impl
+/// LocalTrait for ForeignType` runs from type to trait, and an `impl` whose
+/// type and trait both lie outside the unit's module yields one step from
+/// each to the unit's module.
+fn direct_steps(
+    units: &BTreeMap<UnitId, BuildUnit>,
+    items: &BTreeMap<ItemId, Item>,
+    fact: &Fact,
+) -> Vec<(Endpoint, Endpoint)> {
+    if fact.kind != FactKind::Implements {
+        return vec![(fact.object.clone(), fact.subject.clone())];
+    }
+    let Some(unit_module) = units.get(&fact.unit).map(|u| &u.module) else {
+        return vec![(fact.object.clone(), fact.subject.clone())];
+    };
+    let subject_local = endpoint_module(items, &fact.subject) == Some(unit_module);
+    let object_local = endpoint_module(items, &fact.object) == Some(unit_module);
+    match (subject_local, object_local) {
+        (true, false) => vec![(fact.object.clone(), fact.subject.clone())],
+        (false, true) => vec![(fact.subject.clone(), fact.object.clone())],
+        (false, false) => {
+            let target = Endpoint::Module(unit_module.clone());
+            let mut steps = vec![(fact.subject.clone(), target.clone())];
+            if fact.object != fact.subject {
+                steps.push((fact.object.clone(), target));
+            }
+            steps
+        }
+        (true, true) => Vec::new(),
+    }
+}
+
+fn endpoint_module<'a>(
+    items: &'a BTreeMap<ItemId, Item>,
+    endpoint: &'a Endpoint,
+) -> Option<&'a ModuleId> {
+    match endpoint {
+        Endpoint::Module(module) => Some(module),
+        Endpoint::Item(id) | Endpoint::Place { owner: id, .. } => {
+            items.get(id).map(|item| &item.module)
+        }
+        Endpoint::External(_) | Endpoint::Unresolved(_) => None,
+    }
 }
 
 /// A span with its file relative to the workspace root.

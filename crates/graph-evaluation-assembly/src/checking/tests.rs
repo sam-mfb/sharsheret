@@ -350,6 +350,57 @@ fn the_workbook_records_which_module_uses_which_from_use_facts_only() {
 }
 
 #[test]
+fn impl_of_local_trait_for_foreign_type_records_the_impls_module_as_the_user() {
+    let mut graph = testing::graph();
+    graph.items.insert(
+        project_graph::ItemId("app::LocalTrait".into()),
+        project_graph::Item {
+            module: ModuleId("app".into()),
+            name: "LocalTrait".into(),
+            kind: project_graph::ItemKind::Type,
+            visibility: project_graph::Visibility::Exported,
+            signature: None,
+            declaration: None,
+        },
+    );
+    // `app` implements its own `LocalTrait` for `disk::DiskStore`.
+    graph.facts.insert(
+        project_graph::FactId("f-local-trait".into()),
+        project_graph::Fact {
+            unit: project_graph::UnitId("app/lib".into()),
+            subject: project_graph::Endpoint::Item(project_graph::ItemId("disk::DiskStore".into())),
+            kind: project_graph::FactKind::Implements,
+            object: project_graph::Endpoint::Item(project_graph::ItemId("app::LocalTrait".into())),
+            site: None,
+        },
+    );
+    let workbook = present(
+        &graph,
+        &Presentation {
+            page_size: 10,
+            source: &ByteOffsets,
+            command: Some("sst eval"),
+            clusters: &ClusterPlan::proposed(),
+        },
+    );
+    // `app` uses `disk`, NOT `disk` using `app`.
+    assert_eq!(
+        workbook.uses.get("app"),
+        Some(&BTreeMap::from([(
+            "disk".to_string(),
+            "fact:f-local-trait".to_string()
+        )]))
+    );
+    assert!(!workbook.uses["disk"].contains_key("app"));
+
+    // Placing `app` in `Program` above `disk` in `Storage` triggers no upward warning.
+    let mut answers = store_judged("Contracts");
+    piece(&mut answers, "clusters").clusters = Some(strings(&["Program", "Storage", "Contracts"]));
+    let assembled = assemble(&workbook, &answers).unwrap();
+    assert!(assembled.warnings.is_empty(), "{:?}", assembled.warnings);
+}
+
+#[test]
 fn a_fixed_list_is_the_cluster_list_and_needs_no_answer() {
     let workbook = fixed_workbook(&["Program", "Storage", "Unused"]);
     let mut answers = complete();
