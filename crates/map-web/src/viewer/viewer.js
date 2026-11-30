@@ -886,22 +886,6 @@
   function routeNames(r) { return r.modules; }
   const supplierOf = (r) => r.modules[0];
   const programOf = (r) => r.modules[1];
-  const injecting = (role) => role === "injects" || role === "adapts";
-  // The route's steps from one project module to the next, each with the
-  // role of its hop. A step whose hop has no injection role takes the
-  // route's own: full or adapted.
-  function legsOf(r) {
-    const fallback = r.roles.find(injecting) || "injects";
-    const legs = [];
-    let at = r.origin.module;
-    for (const h of r.hops) {
-      const next = h.to.module;
-      if (!next || next === at) continue;
-      if (at) legs.push({ from: at, to: next, role: injecting(h.role) ? h.role : fallback });
-      at = next;
-    }
-    return legs;
-  }
   function paintDeliveries() {
     const layer = view.deliveryLayer, labelLayer = view.deliveryLabels;
     layer.replaceChildren(); labelLayer.replaceChildren();
@@ -923,10 +907,10 @@
       for (const n of names) view.nodes.get(n).classList.remove("dim");
       // Each later step is an injection from one module into the next. An
       // injection arrow already drawn there is lit; otherwise a delivery
-      // line stands in for it.
-      for (const { from, to, role } of legsOf(route).slice(1)) {
-        const arrow = state.hiddenRoles.has(role) ? null : strokeOf(from, to, role);
-        if (arrow) { lit(arrow); continue; }
+      // line stands in for it. Steps of a hidden role show neither.
+      const steps = Deliveries.injectionSteps(route, state.hiddenRoles, (from, to, role) => Boolean(strokeOf(from, to, role)));
+      for (const { from, to, role } of steps.lit) lit(strokeOf(from, to, role));
+      for (const { from, to, role } of steps.lines) {
         const leg = from + ">" + to + ">" + role;
         if (!active.has(leg)) active.set(leg,{from, to, role, routes:[]});
         active.get(leg).routes.push(route);

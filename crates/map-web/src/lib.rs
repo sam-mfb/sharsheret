@@ -23,6 +23,8 @@ use project_map::ProjectMap;
 
 const TEMPLATE: &str = include_str!("viewer/page.html");
 const SCRIPT: &str = include_str!("viewer/viewer.js");
+/// Pure helpers the viewer uses, placed before it in the page.
+const DELIVERIES: &str = include_str!("viewer/deliveries.js");
 const DATA_SLOT: &str = "__MAP_DATA__";
 const SCRIPT_SLOT: &str = "__VIEWER_SCRIPT__";
 
@@ -34,7 +36,7 @@ pub fn page(map: &ProjectMap) -> String {
     // The script slot is filled first: the map data may contain either slot's text,
     // while the template's data slot precedes the script slot.
     TEMPLATE
-        .replacen(SCRIPT_SLOT, SCRIPT, 1)
+        .replacen(SCRIPT_SLOT, &format!("{DELIVERIES}\n{SCRIPT}"), 1)
         .replacen(DATA_SLOT, &script_safe(&data), 1)
 }
 
