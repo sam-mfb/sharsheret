@@ -16,7 +16,8 @@
 //!
 //! A set-aside route becomes `Review::Deferred` with its reason. If a
 //! relationship also cites it, the relationship wins. Setting aside a route
-//! does not review its hops or dependencies.
+//! does not review its hops or dependencies. A set-aside route ID absent from
+//! the graph is reported in `MapBuild::problems`.
 //!
 //! When several relationships apply to one subject, the first in the
 //! evaluation's order gives the role and the rest give other roles.
@@ -73,6 +74,8 @@ pub struct MapBuild {
 pub enum BuildProblem {
     /// The evaluation judges a module the graph does not have.
     UnknownModule(ModuleId),
+    /// The evaluation sets aside a route the graph does not have.
+    UnknownSetAsideRoute(project_graph::RouteId),
     /// A module judgment cites something the graph does not have.
     UnresolvedModuleCitation {
         module: ModuleId,
@@ -125,6 +128,11 @@ pub fn build_map(
     let mut problems = vec![];
     let mut citations = Citations::new(graph);
     let modules = modules::build(graph, evaluation, &mut citations, &mut problems);
+    for id in evaluation.set_aside.keys() {
+        if !graph.routes.contains_key(id) {
+            problems.push(BuildProblem::UnknownSetAsideRoute(id.clone()));
+        }
+    }
     let reviews = reviews::Reviews::new(evaluation, &mut citations, &mut problems);
     let mut dependencies = dependencies::Dependencies::from_facts(graph, &mut problems);
     let routes = routes::build(

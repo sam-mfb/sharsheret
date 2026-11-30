@@ -196,6 +196,10 @@ fn describe(problem: &BuildProblem) -> String {
             "the evaluation judges module {}, which the graph does not have",
             module.0
         ),
+        BuildProblem::UnknownSetAsideRoute(route) => format!(
+            "the evaluation sets aside route {}, which the graph does not have",
+            route.0
+        ),
         BuildProblem::UnresolvedModuleCitation { module, reference } => format!(
             "the judgment of module {} cites {reference:?}, which the graph does not have",
             module.0

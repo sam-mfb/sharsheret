@@ -988,3 +988,34 @@ fn set_aside_routes_keep_their_reasons_and_relationships_take_precedence() {
             .all(|d| d.description == Review::Unreviewed)
     );
 }
+
+#[test]
+fn unknown_set_aside_routes_are_reported_while_valid_reasons_are_kept() {
+    let graph = graph();
+    let mut evaluation = evaluation();
+    evaluation.modules.clear();
+    evaluation.relationships.clear();
+    evaluation.set_aside = BTreeMap::from([
+        (RouteId("inject".into()), "Routine wiring.".into()),
+        (
+            RouteId("nonexistent".into()),
+            "Considered and set aside.".into(),
+        ),
+    ]);
+    let built = build_map(&graph, &evaluation).unwrap();
+    assert_eq!(
+        built.problems,
+        [BuildProblem::UnknownSetAsideRoute(RouteId(
+            "nonexistent".into()
+        ))]
+    );
+    assert_eq!(built.map.routes.len(), graph.routes.len());
+    assert!(!built.map.routes.contains_key(&map_route("nonexistent")));
+    assert_eq!(
+        built.map.routes[&map_route("inject")].description,
+        Review::Deferred {
+            reason: "Routine wiring.".into()
+        }
+    );
+    assert!(built.map.problems().is_empty());
+}
