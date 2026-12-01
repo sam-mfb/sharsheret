@@ -833,3 +833,32 @@ fn an_implementation_s_arrows_follow_it_from_implementer_to_each_receiver() {
     assert_eq!(first, [arrow(&["injects"], "program", "server")]);
     assert_eq!(second, [arrow(&["injects"], "server", "mcp")]);
 }
+
+#[test]
+fn each_hop_tells_the_page_how_it_joins_its_modules() {
+    // The page decides each traced step's role from the hop's link, as
+    // map-builder does.
+    let mut route = route_through(&["p", "q", "q"], judged_route(UseRole::FullInjection));
+    if let HopTarget::Project { link, .. } = &mut route.hops[2].to {
+        *link = HopLink::SameModule;
+    }
+    route.hops.push(MapHop {
+        to: HopTarget::Outside(OutsidePoint::External("tokio".into())),
+        evidence: vec![CitationId("fact".into())],
+        support: HopSupport::Established,
+        role: None,
+    });
+    let mut map = mixed_map();
+    map.routes = BTreeMap::from([(RouteId("r".into()), route)]);
+    let view = view(&map);
+    let links: Vec<Option<&str>> = view.routes[0].hops.iter().map(|hop| hop.link).collect();
+    assert_eq!(
+        links,
+        [
+            Some("receiver_uses_sender"),
+            Some("sender_uses_receiver"),
+            Some("same_module"),
+            None
+        ]
+    );
+}
