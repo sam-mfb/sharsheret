@@ -114,7 +114,7 @@ pub fn review(workbook: &Workbook, answers: &Answers) -> Review {
     let clusters = cluster_list(workbook, answers);
     let marked = Marked {
         wired: cited_by(answers, RelationshipKind::Wires),
-        adapted: cited_by(answers, RelationshipKind::AdaptedInjection),
+        first: first_citers(answers),
     };
     for (piece_id, piece) in answers {
         let Some(found) = workbook.piece(piece_id) else {
@@ -659,11 +659,42 @@ fn check_relationship(
     }
 }
 
-/// Facts that relationships of each kind cite, which mark the hops holding
-/// them with that kind on the map.
+/// What the relationships mark: everything `wires` relationships cite, and
+/// for each cited handle the first relationship citing it.
 struct Marked<'a> {
     wired: BTreeSet<&'a str>,
-    adapted: BTreeSet<&'a str>,
+    first: BTreeMap<&'a str, (usize, Option<RelationshipKind>)>,
+}
+
+impl Marked<'_> {
+    /// The kind the map gives a hop with these facts: that of the first
+    /// relationship, in evaluation order, citing any of them. `map-builder`
+    /// gives a hop only that one relationship's role.
+    fn hop_kind(&self, facts: &[String]) -> Option<&RelationshipKind> {
+        facts
+            .iter()
+            .filter_map(|fact| self.first.get(fact.as_str()))
+            .min_by_key(|(order, _)| *order)
+            .and_then(|(_, kind)| kind.as_ref())
+    }
+}
+
+/// For each handle the relationships cite, the first relationship citing
+/// it: its place in evaluation order, which [`assemble`] follows (piece by
+/// piece, then relationship by relationship), and its kind.
+fn first_citers(answers: &Answers) -> BTreeMap<&str, (usize, Option<RelationshipKind>)> {
+    let mut first = BTreeMap::new();
+    let relationships = answers
+        .values()
+        .flat_map(|piece| piece.relationships.values());
+    for (order, relationship) in relationships.enumerate() {
+        for cited in &relationship.cite {
+            first
+                .entry(cited.as_str())
+                .or_insert_with(|| (order, relationship_kind(&relationship.kind)));
+        }
+    }
+    first
 }
 
 /// Everything the answers' relationships of `kind` cite.
@@ -679,10 +710,10 @@ fn cited_by(answers: &Answers, kind: RelationshipKind) -> BTreeSet<&str> {
 /// How many hop facts an adapting-hop warning lists before counting the rest.
 const SHOWN_STEP_FACTS: usize = 6;
 
-/// Warns for each route an adapted injection cites when no adapted-injection
-/// relationship cites a fact of one of its hops between modules. The map
-/// gives adapted injection only to the hop marked so; without one, every
-/// step passes the value on in full.
+/// Warns for each route an adapted injection cites when none of its hops
+/// between modules is adapted on the map: a hop takes the kind of the first
+/// relationship citing one of its facts, which must be adapted-injection.
+/// Without such a hop, every step passes the value on in full.
 fn check_adapting_hop(
     subject: &Subject,
     resolved: &[(&String, &RefInfo)],
@@ -699,7 +730,11 @@ fn check_adapting_hop(
             .flatten()
             .map(String::as_str)
             .collect();
-        if facts.iter().any(|fact| marked.adapted.contains(fact)) {
+        let adapted = info
+            .step_facts
+            .iter()
+            .any(|hop| marked.hop_kind(hop) == Some(&RelationshipKind::AdaptedInjection));
+        if adapted {
             continue;
         }
         let mut shown = facts[..facts.len().min(SHOWN_STEP_FACTS)].join(", ");
@@ -710,7 +745,7 @@ fn check_adapting_hop(
             subject.clone(),
             Rule::AdaptingHopMissing,
             format!(
-                "{cited} is judged adapted-injection, but no hop of it is marked as the adapting one, so the map shows every step as passing the value on unchanged; cite the fact of the hop where the value is adapted in an adapted-injection relationship (its hops between modules hold {shown})"
+                "{cited} is judged adapted-injection, but no hop of it is marked as the adapting one, so the map shows every step as passing the value on unchanged; cite the fact of the hop where the value is adapted in an adapted-injection relationship, with no earlier relationship citing that hop's facts (its hops between modules hold {shown})"
             ),
         );
     }

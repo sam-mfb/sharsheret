@@ -12,7 +12,8 @@
 //! - A relationship applies to each route it cites, to each hop one of whose
 //!   facts it cites, and to each dependency whose facts it cites or whose routes it
 //!   cites, when every hop of that route between two modules travels along
-//!   that one dependency.
+//!   that one dependency. An adapted injection is the exception: it reaches
+//!   a dependency through a route only at the hop it marks as adapting.
 //!
 //! A set-aside route becomes `Review::Deferred` with its reason. If a
 //! relationship also cites it, the relationship wins. Setting aside a route

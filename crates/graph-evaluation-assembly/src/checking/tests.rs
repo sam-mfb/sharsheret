@@ -895,3 +895,44 @@ fn adapted_injection_warns_until_a_hop_is_marked_as_the_adapting_one() {
     );
     assert!(rules(&review(&workbook, &other).warnings).contains(&Rule::AdaptingHopMissing));
 }
+
+#[test]
+fn an_adapting_mark_on_a_hop_an_earlier_relationship_already_takes_still_warns() {
+    // The map gives a hop the first relationship citing one of its facts.
+    // Here an earlier full injection takes the hop into server, so the later
+    // adapted injection citing the same fact marks nothing.
+    let workbook = self_constructed_workbook();
+    let mut answers = Answers::new();
+    let relationships = &mut piece(&mut answers, "routes/disk+server").relationships;
+    relationships.insert(
+        "routes/disk+server#1".into(),
+        relationship("full-injection", &["fact:f-app-pass"]),
+    );
+    relationships.insert(
+        "routes/disk+server#2".into(),
+        relationship("adapted-injection", &["route:r-pulled", "fact:f-app-pass"]),
+    );
+    let assembled = assemble(&workbook, &answers).unwrap();
+    assert!(
+        rules(&assembled.warnings).contains(&Rule::AdaptingHopMissing),
+        "{:?}",
+        assembled.warnings
+    );
+    // In the other order, the adapted injection takes the hop.
+    let mut answers = Answers::new();
+    let relationships = &mut piece(&mut answers, "routes/disk+server").relationships;
+    relationships.insert(
+        "routes/disk+server#1".into(),
+        relationship("adapted-injection", &["route:r-pulled", "fact:f-app-pass"]),
+    );
+    relationships.insert(
+        "routes/disk+server#2".into(),
+        relationship("full-injection", &["fact:f-app-pass"]),
+    );
+    let assembled = assemble(&workbook, &answers).unwrap();
+    assert!(
+        !rules(&assembled.warnings).contains(&Rule::AdaptingHopMissing),
+        "{:?}",
+        assembled.warnings
+    );
+}

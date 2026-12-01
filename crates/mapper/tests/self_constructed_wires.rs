@@ -471,3 +471,84 @@ fn fact_only_wires_relationship_with_unreviewed_route_still_draws_forward_arrow(
     assert_eq!(lines[0], "app->server arrows: app>server:wires");
     assert_eq!(lines[2], "r-self-2: app>server:wires=[app>server:wires]");
 }
+
+/// The answers, assembled with their warnings, built into a map and its
+/// page, as `inspect_page` reports them.
+fn adapted(cite: &[&str]) -> (Vec<graph_evaluator_manual::checking::Rule>, String) {
+    let graph = graph_with_self_constructed_impl();
+    let workbook = present(
+        &graph,
+        &Presentation {
+            page_size: 20,
+            source: &ByteOffsets,
+            command: Some("sst eval"),
+            clusters: &ClusterPlan::proposed(),
+        },
+    );
+    let recorded = record(
+        &workbook,
+        &Answers::new(),
+        Edit::Relate {
+            piece: PieceId("routes/app+worker".into()),
+            kind: "adapted-injection".into(),
+            reason: "server adapts FakeStore before worker gets it.".into(),
+            cite: cite.iter().map(|c| c.to_string()).collect(),
+        },
+    )
+    .expect("the relationship is valid");
+    let assembled = assemble(&workbook, &recorded.answers).expect("valid evaluation");
+    let built = build_map(&graph, &assembled.evaluation).expect("graph matches");
+    assert!(built.problems.is_empty(), "{:?}", built.problems);
+    let rules = assembled.warnings.iter().map(|w| w.rule).collect();
+    (rules, inspect_page(&page(&built.map)))
+}
+
+#[test]
+fn an_adapted_injection_with_no_marked_hop_draws_and_traces_wires_then_full_injection() {
+    use graph_evaluator_manual::checking::Rule;
+    // app builds FakeStore and hands it to server (sender uses receiver),
+    // which passes it to worker. Judged adapted on the route alone, no hop
+    // adapts: the first step is wires, drawn app -> server, and the next is
+    // full injection. The check warns that the adapting hop is missing.
+    let (rules, report) = adapted(&["route:r-self-3"]);
+    assert!(rules.contains(&Rule::AdaptingHopMissing), "{rules:?}");
+    let lines: Vec<&str> = report.lines().collect();
+    assert_eq!(lines[0], "app->server arrows: app>server:wires");
+    assert_eq!(lines[1], "server->worker arrows: server>worker:injects");
+    assert_eq!(
+        lines[3],
+        "r-self-3: app>server:wires=[app>server:wires] server>worker:injects=[server>worker:injects]"
+    );
+}
+
+#[test]
+fn an_adapted_injection_on_a_route_along_one_dependency_does_not_adapt_without_a_marked_hop() {
+    use graph_evaluator_manual::checking::Rule;
+    // r-self-2 travels along app -> server alone. Its route-level judgment
+    // reaches that dependency only through its steps: wires, not adapted.
+    let (rules, report) = adapted(&["route:r-self-2"]);
+    assert!(rules.contains(&Rule::AdaptingHopMissing), "{rules:?}");
+    let lines: Vec<&str> = report.lines().collect();
+    assert_eq!(lines[0], "app->server arrows: app>server:wires");
+    assert_eq!(lines[2], "r-self-2: app>server:wires=[app>server:wires]");
+    // Marking the hop into server makes it the adapting step.
+    let (rules, report) = adapted(&["route:r-self-2", "fact:f-pass-server"]);
+    assert!(!rules.contains(&Rule::AdaptingHopMissing), "{rules:?}");
+    let lines: Vec<&str> = report.lines().collect();
+    assert_eq!(lines[0], "app->server arrows: app>server:adapts");
+    assert_eq!(lines[2], "r-self-2: app>server:adapts=[app>server:adapts]");
+}
+
+#[test]
+fn only_the_marked_hop_of_an_adapted_injection_is_drawn_and_traced_adapted() {
+    use graph_evaluator_manual::checking::Rule;
+    let (rules, report) = adapted(&["route:r-self-3", "fact:f-pass-worker"]);
+    assert!(!rules.contains(&Rule::AdaptingHopMissing), "{rules:?}");
+    let lines: Vec<&str> = report.lines().collect();
+    assert_eq!(lines[0], "app->server arrows: app>server:wires");
+    assert_eq!(lines[1], "server->worker arrows: server>worker:adapts");
+    assert_eq!(
+        lines[3],
+        "r-self-3: app>server:wires=[app>server:wires] server>worker:adapts=[server>worker:adapts]"
+    );
+}
