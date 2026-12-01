@@ -51,6 +51,21 @@ pub(crate) fn project_point(graph: &ProjectGraph, endpoint: &Endpoint) -> Option
     })
 }
 
+/// The place both graphers name for a method's receiver: the value the
+/// method is called on.
+const RECEIVER: &str = "self";
+
+/// Whether `point` is a method's receiver, labelled `<item>.self` as
+/// [`project_point`] labels a place. A value moved there is one the method
+/// is called on, not one handed to the method's module. The page reads the
+/// label the same way.
+pub(crate) fn is_receiver(point: &ProjectPoint) -> bool {
+    point
+        .item
+        .as_deref()
+        .is_some_and(|item| item.ends_with(&format!(".{RECEIVER}")))
+}
+
 pub(crate) fn outside_point(graph: &ProjectGraph, endpoint: &Endpoint) -> OutsidePoint {
     match endpoint {
         Endpoint::External(name) => OutsidePoint::External(name.clone()),

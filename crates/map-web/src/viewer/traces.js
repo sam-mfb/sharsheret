@@ -20,7 +20,7 @@ const Traces = (() => {
   // The route's steps from one project module to the next, sender first,
   // each with the role map-builder gives the step's dependency. A hop's
   // own moving role wins, and only a hop marked adapted is the adapting
-  // step. Otherwise the route's first moving role decides by the hop's
+  // step. A step into a method's receiver, a call on the value, has no role. Otherwise the route's first moving role decides by the hop's
   // link: for wires or an injection, the first step between modules is
   // wiring whichever side makes the call; later steps where the sender uses
   // the receiver pass the value on unchanged, full injection, or supplied
@@ -36,7 +36,9 @@ const Traces = (() => {
       // As in map-builder, only a hop along a dependency is a step.
       const alongDependency = hop.link === "receiver_uses_sender" || hop.link === "sender_uses_receiver";
       if (!alongDependency || !sender || !receiver) return;
-      const role = moving(hop.role) ? hop.role : routeRole && stepRole(routeRole, hop.link, first);
+      // A call the receiver's code makes on the value is use, not a hand-off.
+      const role = hop.receiver ? null
+        : moving(hop.role) ? hop.role : routeRole && stepRole(routeRole, hop.link, first);
       first = false;
       if (role && sender !== receiver) steps.push({ from: sender, to: receiver, role });
     });

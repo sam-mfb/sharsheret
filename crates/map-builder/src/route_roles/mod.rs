@@ -14,6 +14,10 @@
 //!   steps where the sender uses the receiver pass the value on: full
 //!   injection, or supplied input for a route judged supplies input. Any
 //!   other step takes no role.
+//! - A step into a method's receiver (a place labelled `.self`) is a call
+//!   the receiving module's code makes on the value, such as a contract's
+//!   provided method: use, not a hand-off. It takes no moving role, whatever
+//!   the route's, though it is still a step.
 //! - Only one step of an adapted injection adapts the value: the hop the
 //!   evaluator marks adapted-injection by citing its facts. The route's
 //!   other steps pass the value on unchanged, so they take the roles above
@@ -30,6 +34,7 @@
 //! dependencies along it.
 
 use crate::citations::route_citation;
+use crate::points::is_receiver;
 use project_map::{
     DependencyId, HopLink, HopTarget, MapRoute, Review, RouteDescription, RouteId, UseRole,
 };
@@ -58,10 +63,11 @@ pub(crate) fn steps(routes: &BTreeMap<RouteId, MapRoute>) -> BTreeMap<Dependency
             let Some(dependency) = route.hop_dependency(index) else {
                 continue;
             };
-            let HopTarget::Project { link, .. } = &hop.to else {
+            let HopTarget::Project { point, link } = &hop.to else {
                 continue;
             };
             let role = match (&hop.role, route_role) {
+                _ if is_receiver(point) => None,
                 (Some(own), _) if moves(own) => Some(own.clone()),
                 (_, Some(route_role)) => step_role(route_role, link, first),
                 _ => None,

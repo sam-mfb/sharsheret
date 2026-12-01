@@ -76,6 +76,12 @@ fn graph() -> ProjectGraph {
             Visibility::Internal,
         ),
         ("port::Saver", "port", ItemKind::Type, Visibility::Exported),
+        (
+            "port::serve",
+            "port",
+            ItemKind::Function,
+            Visibility::Exported,
+        ),
     ]
     .map(|(key, module, kind, visibility)| {
         let item = Item {
@@ -155,8 +161,8 @@ fn graph() -> ProjectGraph {
                 },
                 FactKind::Pass,
                 Endpoint::Place {
-                    owner: ItemId("port::Saver".into()),
-                    projection: "self".into(),
+                    owner: ItemId("port::serve".into()),
+                    projection: "argument 0".into(),
                 },
                 40,
             ),
@@ -187,8 +193,8 @@ fn graph() -> ProjectGraph {
                     },
                     Hop {
                         to: Endpoint::Place {
-                            owner: ItemId("port::Saver".into()),
-                            projection: "self".into(),
+                            owner: ItemId("port::serve".into()),
+                            projection: "argument 0".into(),
                         },
                         facts: vec![FactId("pass".into())],
                         support: Support::Possible {
@@ -627,7 +633,7 @@ fn hops_say_how_they_reach_each_module_and_keep_their_support() {
     let HopTarget::Project { point, .. } = &route.hops[1].to else {
         unreachable!()
     };
-    assert_eq!(point.item.as_deref(), Some("Saver.self"));
+    assert_eq!(point.item.as_deref(), Some("serve.argument 0"));
     assert_eq!(route.use_sites, [cite("fact:call")]);
     assert_eq!(
         map.routes[&map_route("log")].hops[0].to,

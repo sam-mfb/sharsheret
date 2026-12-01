@@ -109,7 +109,10 @@ pub enum Visibility {
 pub enum Endpoint {
     Module(ModuleId),
     Item(ItemId),
-    /// A named field, argument, capture or local within an item.
+    /// A named field, argument, capture or local within an item. Both
+    /// graphers name a method's receiver, the value it is called on, `self`;
+    /// other arguments are named as each language's grapher names them,
+    /// such as `argument 1` in Rust.
     Place {
         owner: ItemId,
         projection: String,
