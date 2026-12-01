@@ -8,14 +8,17 @@
 //! - A hop that has a role of its own that moves something (wires,
 //!   full-injection, adapted-injection or supplies-input) gives that role.
 //! - Otherwise the route's own first such role decides, by the way the hop
-//!   joins its two modules. For a route judged wires or full injection, the
+//!   joins its two modules. For a route judged wires or an injection, the
 //!   first step out of the implementer's module is wires, whichever side
-//!   makes the call (receiver uses sender or sender uses receiver). For an
-//!   adapted injection, a first step where the receiver uses the sender is
-//!   wires, and a step where the sender uses the receiver is adapted
-//!   injection (as when an adapter's own route starts in the adapting
-//!   module). Later steps where the sender uses the receiver take the
-//!   route's injection or supplied input. Any other step takes no role.
+//!   makes the call (receiver uses sender or sender uses receiver). Later
+//!   steps where the sender uses the receiver pass the value on: full
+//!   injection, or supplied input for a route judged supplies input. Any
+//!   other step takes no role.
+//! - Only one step of an adapted injection adapts the value: the hop the
+//!   evaluator marks adapted-injection by citing its facts. The route's
+//!   other steps pass the value on unchanged, so they take the roles above
+//!   as for a full injection. When no hop is marked, no step is guessed to
+//!   be the adapting one; the evaluator's check warns instead.
 //!
 //! A dependency without a judgment becomes judged by these steps, resting on
 //! the routes they come from. A judged dependency keeps its role and gains
@@ -75,19 +78,20 @@ pub(crate) fn steps(routes: &BTreeMap<RouteId, MapRoute>) -> BTreeMap<Dependency
     found
 }
 
-/// The role of a step of a route judged `route_role`, from how the step's
-/// hop joins its modules and whether it is the route's first step.
+/// The role of a step of a route judged `route_role`, whose hop has no
+/// moving role of its own, from how the step's hop joins its modules and
+/// whether it is the route's first step. Such a step of an adapted
+/// injection does not adapt the value, so it is wires or full injection.
 fn step_role(route_role: &UseRole, link: &HopLink, first: bool) -> Option<UseRole> {
     match (route_role, link) {
         (
-            UseRole::Wires | UseRole::FullInjection,
+            UseRole::Wires | UseRole::FullInjection | UseRole::AdaptedInjection,
             HopLink::ReceiverUsesSender | HopLink::SenderUsesReceiver,
         ) if first => Some(UseRole::Wires),
-        (UseRole::AdaptedInjection, HopLink::ReceiverUsesSender) if first => Some(UseRole::Wires),
-        (
-            UseRole::FullInjection | UseRole::AdaptedInjection | UseRole::SuppliesInput,
-            HopLink::SenderUsesReceiver,
-        ) => Some(route_role.clone()),
+        (UseRole::FullInjection | UseRole::AdaptedInjection, HopLink::SenderUsesReceiver) => {
+            Some(UseRole::FullInjection)
+        }
+        (UseRole::SuppliesInput, HopLink::SenderUsesReceiver) => Some(UseRole::SuppliesInput),
         _ => None,
     }
 }

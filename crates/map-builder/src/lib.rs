@@ -12,7 +12,8 @@
 //! - A relationship applies to each route it cites, to each hop one of whose
 //!   facts it cites, and to each dependency whose facts it cites or whose routes it
 //!   cites, when every hop of that route between two modules travels along
-//!   that one dependency.
+//!   that one dependency. An adapted injection is the exception: it reaches
+//!   a dependency through a route only at the hop it marks as adapting.
 //!
 //! A set-aside route becomes `Review::Deferred` with its reason. If a
 //! relationship also cites it, the relationship wins. Setting aside a route
@@ -23,8 +24,9 @@
 //! A dependency's roles also include the roles of the judged routes that
 //! travel along it, when they say an implementation or value moves along it:
 //! wires for the step where a module takes an implementation from its
-//! implementer, and full injection, adapted injection or supplies input for a
-//! step where a module passes it on. So every injection step of a judged
+//! implementer, and full injection or supplies input for a step where a
+//! module passes it on. Adapted injection goes only to the hop the evaluator
+//! marks as the adapting one. So every injection step of a judged
 //! route has an arrow of its own on the map. The dependency's reason names
 //! the routes and the role it takes from them; it does not copy the routes'
 //! reasons, which the evaluator wrote about the whole route.

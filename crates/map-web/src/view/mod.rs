@@ -877,18 +877,14 @@ fn wiring_directions(
             };
             let step = match (&hop.role, route_role) {
                 (Some(own), _) if is_moving_use_role(own) => Some(own),
+                // Only the step's wiring matters here. As in map-builder, an
+                // adapted injection's unmarked first step is wires like any
+                // injection's; only a hop marked adapted adapts.
                 (_, Some(r)) => match (r, link) {
                     (
-                        UseRole::Wires | UseRole::FullInjection,
+                        UseRole::Wires | UseRole::FullInjection | UseRole::AdaptedInjection,
                         HopLink::ReceiverUsesSender | HopLink::SenderUsesReceiver,
                     ) if first => Some(&UseRole::Wires),
-                    (UseRole::AdaptedInjection, HopLink::ReceiverUsesSender) if first => {
-                        Some(&UseRole::Wires)
-                    }
-                    (
-                        UseRole::FullInjection | UseRole::AdaptedInjection | UseRole::SuppliesInput,
-                        HopLink::SenderUsesReceiver,
-                    ) => Some(r),
                     _ => None,
                 },
                 _ => None,

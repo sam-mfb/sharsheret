@@ -242,7 +242,9 @@ can take different pieces at the same time.
 
 When `{c} index` shows every piece done and `{c} check` finds no problems
 (review any warnings, such as `other:` roles or upward cluster uses), run
-`{c} submit`.
+`{c} submit`. It prints how many modules, relationships and set-aside routes
+the answers hold; report those counts, not counts from the project's own
+documents, which can list modules the graph does not have.
 
 {help}
 ",
@@ -440,8 +442,30 @@ fn submit(
         return Ok(Outcome::Refused);
     }
     store.set_submitted(true)?;
-    writeln!(out, "Submitted.")?;
+    writeln!(out, "Submitted: {}.", answer_counts(workbook, answers))?;
     Ok(Outcome::Done)
+}
+
+/// What the answers hold, counted from the workbook's own answers, for the
+/// evaluator to report: the project's own documents may list other modules.
+fn answer_counts(workbook: &Workbook, answers: &answers::Answers) -> String {
+    let modules = answers.values().flat_map(|piece| piece.modules.values());
+    let (mut judged, mut deferred) = (0, 0);
+    for module in modules {
+        match module {
+            ModuleAnswer::Judged { .. } => judged += 1,
+            ModuleAnswer::Deferred { .. } => deferred += 1,
+        }
+    }
+    let relationships: usize = answers
+        .values()
+        .map(|piece| piece.relationships.len())
+        .sum();
+    let set_aside: usize = answers.values().map(|piece| piece.set_aside.len()).sum();
+    let in_graph = workbook.modules.len();
+    format!(
+        "{judged} of {in_graph} modules judged and {deferred} deferred, {relationships} relationships, {set_aside} routes set aside"
+    )
 }
 
 fn print_findings(out: &mut dyn Write, label: &str, findings: &[Finding]) -> std::io::Result<()> {

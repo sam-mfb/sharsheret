@@ -611,6 +611,13 @@ fn relationship_kinds_explains_multi_hop_wiring_and_full_injection_with_an_examp
     assert!(RELATIONSHIP_KINDS.contains("FakeStore"));
 }
 
+#[test]
+fn relationship_kinds_says_to_mark_the_adapting_hop_with_an_example() {
+    assert!(RELATIONSHIP_KINDS.contains("mark the hop where the adaptation happens"));
+    assert!(RELATIONSHIP_KINDS.contains("the fact of the hop from `mcp` into `identity`"));
+    assert!(RELATIONSHIP_KINDS.contains("`mcp -> identity` is `adapted-injection`"));
+}
+
 fn self_constructed_workbook() -> Workbook {
     use project_graph::{
         BuildUnit, Dispatch, Endpoint, Fact, FactId, FactKind, Hop, Item, ItemId, ItemKind, Module,
@@ -844,4 +851,88 @@ fn full_injection_on_a_self_constructed_route_warns_without_refusing() {
             relationship("full-injection", &["route:r-pulled"]),
         );
     assert!(assemble(&workbook, &pulled).unwrap().warnings.is_empty());
+}
+
+#[test]
+fn adapted_injection_warns_until_a_hop_is_marked_as_the_adapting_one() {
+    // disk's store reaches app, which adapts it on the way into server.
+    let workbook = self_constructed_workbook();
+    let mut answers = Answers::new();
+    piece(&mut answers, "routes/disk+server")
+        .relationships
+        .insert(
+            "routes/disk+server#1".into(),
+            relationship("adapted-injection", &["route:r-pulled"]),
+        );
+    // A warning, not a problem: the evaluation still assembles.
+    let assembled = assemble(&workbook, &answers).unwrap();
+    assert_eq!(rules(&assembled.warnings), [Rule::AdaptingHopMissing]);
+    let message = &assembled.warnings[0].message;
+    assert!(
+        message.contains("route:r-pulled") && message.contains("fact:f-app-pass"),
+        "{message}"
+    );
+
+    // Citing the hop into server in an adapted-injection relationship marks it.
+    piece(&mut answers, "routes/disk+server")
+        .relationships
+        .get_mut("routes/disk+server#1")
+        .unwrap()
+        .cite
+        .push("fact:f-app-pass".into());
+    assert!(assemble(&workbook, &answers).unwrap().warnings.is_empty());
+
+    // Marking a hop with another kind does not mark the adapting one.
+    let mut other = Answers::new();
+    let relationships = &mut piece(&mut other, "routes/disk+server").relationships;
+    relationships.insert(
+        "routes/disk+server#1".into(),
+        relationship("adapted-injection", &["route:r-pulled"]),
+    );
+    relationships.insert(
+        "routes/disk+server#2".into(),
+        relationship("full-injection", &["route:r-pulled", "fact:f-app-pass"]),
+    );
+    assert!(rules(&review(&workbook, &other).warnings).contains(&Rule::AdaptingHopMissing));
+}
+
+#[test]
+fn an_adapting_mark_on_a_hop_an_earlier_relationship_already_takes_still_warns() {
+    // The map gives a hop the first relationship citing one of its facts.
+    // Here an earlier full injection takes the hop into server, so the later
+    // adapted injection citing the same fact marks nothing.
+    let workbook = self_constructed_workbook();
+    let mut answers = Answers::new();
+    let relationships = &mut piece(&mut answers, "routes/disk+server").relationships;
+    relationships.insert(
+        "routes/disk+server#1".into(),
+        relationship("full-injection", &["fact:f-app-pass"]),
+    );
+    relationships.insert(
+        "routes/disk+server#2".into(),
+        relationship("adapted-injection", &["route:r-pulled", "fact:f-app-pass"]),
+    );
+    let assembled = assemble(&workbook, &answers).unwrap();
+    assert!(
+        rules(&assembled.warnings).contains(&Rule::AdaptingHopMissing),
+        "{:?}",
+        assembled.warnings
+    );
+    // In the other order, the adapted injection takes the hop.
+    let mut answers = Answers::new();
+    let relationships = &mut piece(&mut answers, "routes/disk+server").relationships;
+    relationships.insert(
+        "routes/disk+server#1".into(),
+        relationship("adapted-injection", &["route:r-pulled", "fact:f-app-pass"]),
+    );
+    relationships.insert(
+        "routes/disk+server#2".into(),
+        relationship("full-injection", &["fact:f-app-pass"]),
+    );
+    let assembled = assemble(&workbook, &answers).unwrap();
+    assert!(
+        !rules(&assembled.warnings).contains(&Rule::AdaptingHopMissing),
+        "{:?}",
+        assembled.warnings
+    );
 }

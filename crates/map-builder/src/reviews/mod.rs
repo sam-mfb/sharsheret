@@ -79,17 +79,24 @@ impl Reviews {
     }
 
     /// The review of a dependency, given its evidence and the citations of
-    /// the routes that travel along it alone.
+    /// the routes that travel along it alone. An adapted injection judged on
+    /// such a route alone does not apply: only the hop marked as adapting
+    /// adapts the value (see [`crate::route_roles`]), and a relationship
+    /// marks it by citing the hop's facts, which are this dependency's
+    /// evidence.
     pub(crate) fn for_dependency(
         &self,
         evidence: &[CitationId],
         routes: &[CitationId],
     ) -> Review<RouteDescription> {
         self.combine(|placed| {
-            placed
-                .citations
-                .iter()
-                .any(|citation| evidence.contains(citation) || routes.contains(citation))
+            let cites = |among: &[CitationId]| {
+                placed
+                    .citations
+                    .iter()
+                    .any(|citation| among.contains(citation))
+            };
+            cites(evidence) || (placed.role != UseRole::AdaptedInjection && cites(routes))
         })
     }
 

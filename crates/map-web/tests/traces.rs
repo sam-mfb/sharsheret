@@ -39,7 +39,9 @@ const show = (steps) => console.log(steps.map((s) => `${s.from}>${s.to}:${s.role
 "#;
 
 #[test]
-fn each_step_is_wiring_then_the_route_s_injection() {
+fn each_step_is_wiring_then_an_unchanged_pass_on() {
+    // An adapted injection with no hop marked adapted: no step is guessed
+    // to be the adapting one, as in map-builder.
     let out = run(&format!(
         "{ROUTE}
 show(Traces.stepsOf(route('injects')));
@@ -49,9 +51,20 @@ show(Traces.stepsOf(route('adapts')));"
         out.lines().collect::<Vec<_>>(),
         [
             "s>p:wires p>a:injects a>b:injects",
-            "s>p:wires p>a:adapts a>b:adapts"
+            "s>p:wires p>a:injects a>b:injects"
         ]
     );
+}
+
+#[test]
+fn only_the_hop_marked_adapted_is_the_adapting_step() {
+    let out = run(&format!(
+        "{ROUTE}
+const r = route('adapts');
+r.hops[3].role = 'adapts';
+show(Traces.stepsOf(r));"
+    ));
+    assert_eq!(out.trim(), "s>p:wires p>a:injects a>b:adapts");
 }
 
 #[test]
@@ -95,12 +108,14 @@ show(Traces.shownSteps(route('injects'), new Set(['injects'])));"
 }
 
 #[test]
-fn hiding_adapted_injection_leaves_only_the_wiring() {
+fn hiding_adapted_injection_leaves_the_wiring_and_the_unchanged_pass_on() {
     let out = run(&format!(
         "{ROUTE}
-show(Traces.shownSteps(route('adapts'), new Set(['adapts'])));"
+const r = route('adapts');
+r.hops[3].role = 'adapts';
+show(Traces.shownSteps(r, new Set(['adapts'])));"
     ));
-    assert_eq!(out.trim(), "s>p:wires");
+    assert_eq!(out.trim(), "s>p:wires p>a:injects");
 }
 
 #[test]
@@ -108,7 +123,7 @@ fn hiding_one_injection_role_keeps_the_steps_of_the_other() {
     let out = run(&format!(
         "{ROUTE}
 const r = route('adapts');
-r.hops[1].role = 'injects';
+r.hops[3].role = 'adapts';
 show(Traces.shownSteps(r, new Set(['injects'])));"
     ));
     assert_eq!(out.trim(), "s>p:wires a>b:adapts");
@@ -144,12 +159,11 @@ for (const step of Traces.stepsOf(route('injects'))) {{
 }
 
 #[test]
-fn a_route_starting_at_the_implementer_wires_its_first_step_while_adapters_keep_adapted_injection()
-{
+fn a_route_starting_at_the_implementer_wires_its_first_step() {
     // Program p builds its own implementation and hands it to a, which passes
     // it unchanged to b: the first handoff is wires (even though p calls a),
-    // and only the later pass-on is full injection. An adapter's own route
-    // judged adapted injection keeps adapted injection on its first step.
+    // and only the later pass-on is full injection. A route judged adapted
+    // injection with no hop marked adapted is the same.
     let out = run(&format!(
         "{ROUTE}
 const fromBuilder = (role) => {{
@@ -167,7 +181,7 @@ show(Traces.stepsOf(fromBuilder('adapts')));"
         [
             "p>a:wires a>b:injects",
             "p>a:wires",
-            "p>a:adapts a>b:adapts",
+            "p>a:wires a>b:injects",
         ]
     );
 }

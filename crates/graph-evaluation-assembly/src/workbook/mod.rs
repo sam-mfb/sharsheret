@@ -91,6 +91,11 @@ pub struct RefInfo {
     /// rather than pulled by the receiver.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub self_constructed: Option<SelfConstructed>,
+    /// For a route: the fact handles of each hop that moves the value from
+    /// one project module into another, one hop after another. The check
+    /// looks among them for the hop an adapted injection marks.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub step_facts: Vec<Vec<String>>,
 }
 
 /// The first cross-module step of a route that starts at the implementer's own
@@ -391,6 +396,7 @@ fn refs(
                 detail: text.item_detail(id),
                 summary: None,
                 self_constructed: None,
+                step_facts: vec![],
             },
         );
     }
@@ -407,6 +413,7 @@ fn refs(
                 detail: text.fact_detail(id),
                 summary: None,
                 self_constructed: None,
+                step_facts: vec![],
             },
         );
     }
@@ -432,6 +439,7 @@ fn refs(
                     .filter(|summary| *summary != detail),
                 detail,
                 self_constructed: self_constructed(graph, uses, route),
+                step_facts: step_facts(graph, route),
             },
         );
     }
@@ -537,6 +545,28 @@ fn route_groups(graph: &ProjectGraph) -> BTreeMap<Vec<ModuleId>, Vec<RouteId>> {
 }
 
 /// Project modules along a route's endpoints, in order, without repeats in a row.
+/// The facts of each hop of `route` that moves the value from one project
+/// module into another.
+fn step_facts(graph: &ProjectGraph, route: &project_graph::Route) -> Vec<Vec<String>> {
+    let mut steps = vec![];
+    let mut sender = endpoint_module(graph, &route.origin);
+    for hop in &route.hops {
+        let receiver = endpoint_module(graph, &hop.to);
+        if let (Some(from), Some(to)) = (&sender, &receiver)
+            && from != to
+        {
+            steps.push(
+                hop.facts
+                    .iter()
+                    .map(|id| format!("fact:{}", id.0))
+                    .collect(),
+            );
+        }
+        sender = receiver;
+    }
+    steps
+}
+
 fn route_modules(graph: &ProjectGraph, id: &RouteId) -> Vec<ModuleId> {
     let route = &graph.routes[id];
     let mut along: Vec<ModuleId> = Vec::new();
