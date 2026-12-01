@@ -259,7 +259,17 @@ fn a_method_called_on_the_value_is_use_not_a_hand_off_on_the_map_and_the_page() 
         },
     )
     .expect("the relationship is valid");
+    assert!(
+        recorded.warnings.is_empty(),
+        "unexpected warnings: {:?}",
+        recorded.warnings
+    );
     let assembled = assemble(&workbook, &recorded.answers).expect("valid evaluation");
+    assert!(
+        assembled.warnings.is_empty(),
+        "unexpected warnings: {:?}",
+        assembled.warnings
+    );
     let built = build_map(&graph, &assembled.evaluation).expect("graph matches");
     assert!(built.problems.is_empty(), "{:?}", built.problems);
 
@@ -346,15 +356,62 @@ fn built(edits: Vec<(&str, &str, Vec<&str>)>) -> project_map::ProjectMap {
 
 #[test]
 fn a_route_along_one_dependency_whose_only_step_is_a_call_on_the_value_moves_nothing() {
-    // Judged full injection on the route alone, it still reaches web ->
-    // entropy only as a call on the value: no moving role.
+    use graph_evaluator_manual::checking::Rule;
+
+    let graph = graph();
+    let workbook = present(
+        &graph,
+        &Presentation {
+            page_size: 20,
+            source: &ByteOffsets,
+            command: Some("sst eval"),
+            clusters: &ClusterPlan::proposed(),
+        },
+    );
+    // Judged wires or full-injection on the receiver-only route alone:
+    // the check warns, and the map still gives web -> entropy no moving role.
+    for kind in ["wires", "full-injection"] {
+        let recorded = record(
+            &workbook,
+            &Answers::new(),
+            Edit::Relate {
+                piece: PieceId("routes/entropy+web".into()),
+                kind: kind.into(),
+                reason: "A reason.".into(),
+                cite: vec!["route:r-local".into()],
+            },
+        )
+        .expect("the relationship is valid");
+        assert_eq!(
+            recorded.warnings.iter().map(|w| w.rule).collect::<Vec<_>>(),
+            [Rule::MovingRoleOnMethodReceiver],
+            "kind {kind}: {:?}",
+            recorded.warnings
+        );
+    }
     let map = built(vec![(
         "routes/entropy+web",
         "full-injection",
         vec!["route:r-local"],
     )]);
     assert_eq!(role_of(&map, "web", "entropy"), Vec::<UseRole>::new());
-    // A direct use judged on the same route still applies.
+    // A direct use judged on the same route has no warning and still applies.
+    let recorded = record(
+        &workbook,
+        &Answers::new(),
+        Edit::Relate {
+            piece: PieceId("routes/entropy+web".into()),
+            kind: "direct-use".into(),
+            reason: "web calls entropy::Entropy::random_chars on FixedEntropy.".into(),
+            cite: vec!["route:r-local".into()],
+        },
+    )
+    .expect("the relationship is valid");
+    assert!(
+        recorded.warnings.is_empty(),
+        "unexpected warnings: {:?}",
+        recorded.warnings
+    );
     let map = built(vec![(
         "routes/entropy+web",
         "direct-use",
