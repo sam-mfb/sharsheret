@@ -180,7 +180,11 @@ Work in this order:
 3. Routes pieces (`routes/...`). For the routes in each piece, record the
    relationships they show, or set a route aside with a reason. One
    relationship can cite routes from several pieces. A relationship needs
-   only the routes that show it, not every route of the same kind.
+   only the routes that show it, not every route of the same kind. The
+   kinds, with the direction the map draws each one's arrow:
+{kinds}
+   Two modules can have several relationships, such as full-injection and
+   direct-use when the receiving module also uses the implementation.
 
 A large project has far more routes than anyone can judge one by one. Every
 module decision and the cluster list matter most. Then judge the pieces
@@ -209,7 +213,8 @@ run `{c} submit`.
         graph = workbook.graph,
         c = command,
         help = help(command),
-        clusters = clusters_step(workbook)
+        clusters = clusters_step(workbook),
+        kinds = checking::RELATIONSHIP_KINDS
     )
 }
 

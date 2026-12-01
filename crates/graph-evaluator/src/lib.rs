@@ -88,15 +88,43 @@ pub struct Relationship {
     pub evidence: Vec<GraphRef>,
 }
 
+/// What a relationship says one module is to another. Each is recorded on the
+/// dependency between the two modules. Each variant says which way the map
+/// draws it; where an implementation or value moves, the arrow follows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RelationshipKind {
+    /// A module uses another's types, values or operations itself, including
+    /// taking one of its types as a parameter type. Drawn from the module
+    /// used to its user.
     DirectUse,
+    /// A module implements a contract another defines. Drawn from the module
+    /// that defines the contract to the implementer.
     Implements,
+    /// A module receives an implementation from the module that implements
+    /// it, for example by constructing it there. Drawn from the implementer
+    /// to the module that receives the implementation.
     Wires,
+    /// A module passes a value it obtained, such as one another module
+    /// returned, into another module. Passing an implementation is `Wires` or
+    /// an injection instead. Drawn from the module that passes the value to
+    /// the module that receives it.
     SuppliesInput,
+    /// A module injects an implementation into another module whole and
+    /// unchanged. It got the implementation by `Wires` or from an earlier
+    /// full injection. Who defines the contract does not matter. When the
+    /// receiving module also uses the implementation itself, the pair has
+    /// `DirectUse` too. Drawn from the module that injects to the module that
+    /// receives it.
     FullInjection,
+    /// A module adapts an implementation it got, for example by wrapping it
+    /// to fit another contract, and injects the adapted one into another
+    /// module. Drawn from the module that adapts and injects to the module
+    /// that receives the adapted implementation.
     AdaptedInjection,
+    /// A use beside the module's concern, such as logging. Drawn from the
+    /// module used to its user.
     Incidental,
+    /// None of the above; the text names it.
     Other(String),
 }
 
