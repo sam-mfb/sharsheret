@@ -8,7 +8,7 @@ use project_map::{
     ProjectPoint, Review, RouteDescription, RouteId, RoutePoint, Status, UseRole,
 };
 use serde::Serialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 /// The band for modules whose review assigns no layer listed by the map.
 pub const UNASSIGNED_LAYER: &str = "Unassigned";
@@ -23,6 +23,10 @@ pub struct View {
     /// in each view.
     pub groups: Groups,
     pub routes: Vec<Route>,
+    /// Each distinct route review once. Many routes share one review: a
+    /// relationship citing 150 routes gives each the same reason and
+    /// citations. A route names its review by its index here.
+    pub route_reviews: Vec<ReviewView>,
     pub route_counts: RouteCountsByView,
     pub evidence: BTreeMap<String, Evidence>,
     pub gaps: Vec<Evidence>,
@@ -43,12 +47,12 @@ pub struct RouteCounts {
     pub unreviewed: usize,
 }
 
-fn route_counts(routes: &[Route], show: Show) -> RouteCounts {
+fn route_counts(routes: &[Route], reviews: &[ReviewView], show: Show) -> RouteCounts {
     let mut counts = RouteCounts::default();
     for route in routes.iter().filter(|r| show.shows(r.status)) {
         let review = match (&route.update, show) {
             (Some(update), Show::Planned | Show::Changes) => &update.review,
-            _ => &route.review,
+            _ => &reviews[route.review],
         };
         match review.status {
             "judged" => counts.judged += 1,
@@ -200,7 +204,8 @@ pub struct Route {
     pub use_sites: Vec<String>,
     pub hops: Vec<HopView>,
     pub end: EndView,
-    pub review: ReviewView,
+    /// The index of the route's review in `View::route_reviews`.
+    pub review: usize,
     pub update: Option<ConnectionUpdate>,
 }
 
@@ -235,7 +240,7 @@ pub struct EndView {
     pub reason: Option<String>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize)]
 pub struct ReviewView {
     /// "judged", "deferred", "set_aside" (routes and dependencies) or "unreviewed".
     pub status: &'static str,
@@ -309,16 +314,18 @@ pub fn view(map: &ProjectMap) -> View {
             }
         })
         .collect();
+    let mut route_reviews = ReviewTable::default();
     let routes: Vec<Route> = map
         .routes
         .iter()
-        .map(|(id, route)| route_view(id, route))
+        .map(|(id, route)| route_view(id, route, &mut route_reviews))
         .collect();
+    let route_reviews = route_reviews.reviews;
     View {
         route_counts: RouteCountsByView {
-            current: route_counts(&routes, Show::Current),
-            planned: route_counts(&routes, Show::Planned),
-            changes: route_counts(&routes, Show::Changes),
+            current: route_counts(&routes, &route_reviews, Show::Current),
+            planned: route_counts(&routes, &route_reviews, Show::Planned),
+            changes: route_counts(&routes, &route_reviews, Show::Changes),
         },
         meta: Meta {
             project: map.project.clone(),
@@ -338,6 +345,7 @@ pub fn view(map: &ProjectMap) -> View {
         crates,
         edges,
         routes,
+        route_reviews,
         evidence: map
             .evidence
             .iter()
@@ -533,7 +541,27 @@ fn groups(crates: &[Crate], edges: &[Edge], show: Show) -> BTreeMap<String, Vec<
     groups
 }
 
-fn route_view(id: &RouteId, route: &project_map::MapRoute) -> Route {
+/// The distinct reviews of the routes, each once, in the order first met.
+#[derive(Default)]
+struct ReviewTable {
+    reviews: Vec<ReviewView>,
+    index: HashMap<ReviewView, usize>,
+}
+
+impl ReviewTable {
+    /// The index of `review`, added if it is new.
+    fn index_of(&mut self, review: ReviewView) -> usize {
+        if let Some(index) = self.index.get(&review) {
+            return *index;
+        }
+        let index = self.reviews.len();
+        self.reviews.push(review.clone());
+        self.index.insert(review, index);
+        index
+    }
+}
+
+fn route_view(id: &RouteId, route: &project_map::MapRoute, reviews: &mut ReviewTable) -> Route {
     let mut modules: Vec<String> = vec![];
     let points =
         std::iter::once(route.origin.module()).chain(route.hops.iter().map(|hop| hop.to.module()));
@@ -627,7 +655,7 @@ fn route_view(id: &RouteId, route: &project_map::MapRoute) -> Route {
                 reason: Some(reason.clone()),
             },
         },
-        review: connection_review_view(&route.description),
+        review: reviews.index_of(connection_review_view(&route.description)),
         update,
     }
 }

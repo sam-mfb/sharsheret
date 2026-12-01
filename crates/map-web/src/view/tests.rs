@@ -360,8 +360,9 @@ fn a_deferred_route_keeps_its_possible_hop_external_point_and_stop() {
     assert!(!route.end.reached);
     assert_eq!(route.end.at, ["fact"]);
     assert_eq!(route.end.reason.as_deref(), Some("Unknown receiver."));
-    assert_eq!(route.review.status, "set_aside");
-    assert_eq!(route.review.reason.as_deref(), Some("Needs the receiver."));
+    let review = &view.route_reviews[route.review];
+    assert_eq!(review.status, "set_aside");
+    assert_eq!(review.reason.as_deref(), Some("Needs the receiver."));
 }
 
 #[test]
@@ -886,4 +887,33 @@ fn a_dependency_set_aside_shows_as_set_aside_not_awaiting_review() {
         edge.review.reason.as_deref(),
         Some("Declared dependency only.")
     );
+}
+
+#[test]
+fn routes_with_the_same_review_share_one_stored_copy() {
+    // A relationship citing many routes gives each the same reason and
+    // citations; the page data stores that review once.
+    let mut map = mixed_map();
+    map.routes = BTreeMap::from([
+        (
+            RouteId("a".into()),
+            route_through(&["p"], judged_route(UseRole::FullInjection)),
+        ),
+        (
+            RouteId("b".into()),
+            route_through(&["q"], judged_route(UseRole::FullInjection)),
+        ),
+        (
+            RouteId("c".into()),
+            route_through(&["p"], Review::Unreviewed),
+        ),
+    ]);
+    let view = view(&map);
+    let reviews: Vec<usize> = view.routes.iter().map(|route| route.review).collect();
+    assert_eq!(reviews, [0, 0, 1]);
+    assert_eq!(view.route_reviews.len(), 2);
+    assert_eq!(view.route_reviews[0].status, "judged");
+    assert_eq!(view.route_reviews[1].status, "unreviewed");
+    assert_eq!(view.route_counts.current.judged, 2);
+    assert_eq!(view.route_counts.current.unreviewed, 1);
 }
