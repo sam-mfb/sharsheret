@@ -88,13 +88,16 @@ pub fn graph(workspace: &Workspace, crates: &[Vec<r::Record>], snapshot: Snapsho
             });
         }
     }
+    let mut receivers = BTreeSet::new();
     for (unit, records) in units.iter(crates) {
         graph.units.insert(unit.id.clone(), unit.build_unit());
         for record in records {
             if let r::Record::Item(item) = record {
-                graph
-                    .items
-                    .insert(units.item_id(&item.def), unit.item(item, &workspace.root));
+                let id = units.item_id(&item.def);
+                if item.receiver {
+                    receivers.insert(id.clone());
+                }
+                graph.items.insert(id, unit.item(item, &workspace.root));
             }
         }
     }
@@ -102,6 +105,7 @@ pub fn graph(workspace: &Workspace, crates: &[Vec<r::Record>], snapshot: Snapsho
         workspace,
         units: &units,
         items: &graph.items,
+        receivers: &receivers,
         from: None,
     };
     let mut facts = BTreeSet::new();
@@ -301,6 +305,8 @@ struct Resolver<'a> {
     workspace: &'a Workspace,
     units: &'a Units,
     items: &'a BTreeMap<ItemId, Item>,
+    /// The methods that take `self`, whose argument 0 is named `self`.
+    receivers: &'a BTreeSet<ItemId>,
     /// The package whose source is being resolved, which decides how an
     /// outside definition is named.
     from: Option<&'a str>,

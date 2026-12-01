@@ -1342,3 +1342,86 @@ fn structural_implementation_of_local_interface_for_foreign_class_routes_from_cl
     assert_eq!(route.origin, os_backups);
     assert_eq!(route.hops[0].to, local_port);
 }
+
+#[test]
+fn a_slot_named_self_in_source_is_not_a_method_s_receiver() {
+    let root = sample_copy("named-self");
+    let review = "@sample/installer/src/review.ts";
+    std::fs::write(
+        root.join("packages/installer/src/review.ts"),
+        r#"import type { Backups } from "@sample/backup-api";
+
+export class Reviewer {
+  self: Backups | undefined;
+
+  keep(self: Backups): void {
+    const local = self;
+    this.self = local;
+  }
+}
+
+export function reviewSelf(self: Backups): string {
+  return self.write("review");
+}
+"#,
+    )
+    .unwrap();
+    let index = root.join("packages/installer/src/index.ts");
+    let mut source = std::fs::read_to_string(&index).unwrap();
+    source.push_str("\nexport { Reviewer, reviewSelf } from \"./review.ts\";\n");
+    std::fs::write(&index, source).unwrap();
+    let main = root.join("packages/app/src/main.ts");
+    let mut source = std::fs::read_to_string(&main).unwrap();
+    source.push_str(
+        r#"
+import { Reviewer, reviewSelf } from "@sample/installer";
+
+export function review(): string {
+  new Reviewer().keep(new OsBackups());
+  return reviewSelf(new OsBackups());
+}
+"#,
+    );
+    std::fs::write(&main, source).unwrap();
+    let mut selection = selection(AS_WRITTEN);
+    selection.root = root.clone();
+    let graph = grapher().build_graph(&selection).expect("the copy builds");
+    std::fs::remove_dir_all(&root).unwrap();
+
+    let named = |owner: &str| place(review, owner, "self (named)");
+    let moves_into = |to: &Endpoint| {
+        graph.facts.values().any(|f| {
+            &f.object == to
+                && matches!(
+                    f.kind,
+                    FactKind::Construct | FactKind::Pass | FactKind::Store
+                )
+        })
+    };
+    // An ordinary argument named `self` is passed by its own name.
+    assert!(moves_into(&named("reviewSelf")));
+    assert!(!moves_into(&place(review, "reviewSelf", "self")));
+    // So are a method's parameter and a field named `self`.
+    assert!(moves_into(&named("Reviewer.keep")));
+    assert!(moves_into(&named("Reviewer")));
+    assert!(!moves_into(&place(review, "Reviewer", "self")));
+    // The value a method is called on still moves into its `self`, beside
+    // the parameter of the same name.
+    assert!(moves_into(&place(review, "Reviewer.keep", "self")));
+    assert!(graph.facts.values().any(
+        |f| f.subject == named("reviewSelf") && f.object == place(API, "Backups.write", "self")
+    ));
+    // The route to `self.write` hands the value over into the argument,
+    // then calls the method on it.
+    let route = graph
+        .routes
+        .values()
+        .find(|r| {
+            r.origin == item(OS, "OsBackups") && r.hops.iter().any(|h| h.to == named("reviewSelf"))
+        })
+        .expect("a route through the argument named self");
+    assert_eq!(
+        route.hops.last().unwrap().to,
+        place(API, "Backups.write", "self")
+    );
+}

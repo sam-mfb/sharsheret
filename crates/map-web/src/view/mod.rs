@@ -244,6 +244,10 @@ pub struct HopView {
     /// as `map-builder` does: "receiver_uses_sender", "sender_uses_receiver",
     /// "same_module" or "from_outside". None for a hop out of the project.
     pub link: Option<&'static str>,
+    /// Whether the hop moves the value into a method's receiver: a call the
+    /// receiving module's code makes on the value, not a hand-off. Such a
+    /// step takes no moving role, as in `map-builder`.
+    pub receiver: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -690,6 +694,7 @@ fn route_view(id: &RouteId, route: &project_map::MapRoute, reviews: &mut ReviewT
                         HopTarget::Project { link, .. } => Some(link_slug(link)),
                         HopTarget::Outside(_) => None,
                     },
+                    receiver: is_receiver(&hop.to),
                 }
             })
             .collect(),
@@ -876,6 +881,7 @@ fn wiring_directions(
                 continue;
             };
             let step = match (&hop.role, route_role) {
+                _ if is_receiver(&hop.to) => None,
                 (Some(own), _) if is_moving_use_role(own) => Some(own),
                 // Only the step's wiring matters here. As in map-builder, an
                 // adapted injection's unmarked first step is wires like any
@@ -901,6 +907,14 @@ fn wiring_directions(
         }
     }
     directions
+}
+
+/// Whether a hop moves the value into a method's receiver. `map-builder`
+/// labels a place `<item>.<projection>`, and both graphers name a method's
+/// receiver `self`.
+fn is_receiver(to: &HopTarget) -> bool {
+    matches!(to, HopTarget::Project { point, .. }
+        if point.item.as_deref().is_some_and(|item| item.ends_with(".self")))
 }
 
 fn is_moving_use_role(role: &UseRole) -> bool {

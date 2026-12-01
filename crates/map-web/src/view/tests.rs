@@ -1126,3 +1126,19 @@ fn route_proposals_update_an_observed_dependency_s_wires_arrow_direction_per_vie
         })
     );
 }
+
+#[test]
+fn only_a_hop_into_a_method_s_self_is_a_receiver() {
+    let into = |item: &str| HopTarget::Project {
+        point: ProjectPoint {
+            module: ModuleId("m".into()),
+            item: Some(item.into()),
+        },
+        link: HopLink::SenderUsesReceiver,
+    };
+    assert!(is_receiver(&into("Entropy::random_chars.self")));
+    // The TypeScript grapher names a parameter written `self` in source
+    // `self (named)`: a value passed to it is handed over.
+    assert!(!is_receiver(&into("reviewSelf.self (named)")));
+    assert!(!is_receiver(&into("serve.argument 0")));
+}

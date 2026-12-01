@@ -7,7 +7,9 @@
 //! - a local, argument or returned value is a place in the function's item,
 //!   such as `consume` `_3`, `backups _5` (a named variable keeps its index,
 //!   since shadowed variables share a name), `argument 0` or `returned`,
-//!   prefixed by the closure it belongs to, if any;
+//!   prefixed by the closure it belongs to, if any. A method's argument 0
+//!   that is its `self` is named `self`, as the TypeScript grapher names a
+//!   receiver: a value moved there is one the method is called on;
 //! - a struct field is a place in the struct's item, named by the field. It
 //!   stands for that field in every instance, so moves through it are
 //!   possible, not established;
@@ -394,11 +396,17 @@ fn unsupplied_parameters(
             None => {
                 // Only a function's own parameters: a closure's come from
                 // whoever calls it, which is followed elsewhere.
+                let parameter = |projection: &str| match projection {
+                    "self" => Some("the receiver".to_string()),
+                    _ => projection
+                        .strip_prefix("argument ")
+                        .map(|position| format!("argument {position}")),
+                };
                 if let Endpoint::Place { owner, projection } = at
-                    && let Some(position) = projection.strip_prefix("argument ")
+                    && let Some(parameter) = parameter(projection)
                     && let Some(item) = resolve.items.get(owner)
                 {
-                    let name = format!("argument {position} of `{}`", item.name);
+                    let name = format!("{parameter} of `{}`", item.name);
                     if !found.contains(&name) {
                         found.push(name);
                     }
@@ -487,7 +495,13 @@ impl Resolver<'_> {
                 self.place_in(function, &label)
             }
             r::Node::Param { function, index } => {
-                self.place_in(function, &format!("argument {index}"))
+                let receiver =
+                    *index == 0 && self.receivers.contains(&self.units.item_id(function));
+                let label = match receiver {
+                    true => "self".to_string(),
+                    false => format!("argument {index}"),
+                };
+                self.place_in(function, &label)
             }
             r::Node::Returned { function } => self.place_in(function, "returned"),
         }

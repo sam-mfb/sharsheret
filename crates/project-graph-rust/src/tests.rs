@@ -67,6 +67,7 @@ impl Cargo for FakeCargo {
                 exported: false,
                 signature: Some("fn()".into()),
                 span: None,
+                receiver: false,
             }),
             Record::Call(r::CallRecord {
                 owner: def("app", "::main"),

@@ -123,12 +123,14 @@ fn items(tcx: TyCtxt<'_>) -> Vec<r::Record> {
                         .skip_norm_wip()
                         .to_string()
                 });
+            let receiver = kind == r::ItemKind::Method && tcx.associated_item(id).is_method();
             Some(r::Record::Item(r::ItemRecord {
                 def: def(tcx, id),
                 kind,
                 exported: visible.is_exported(local),
                 signature,
                 span: span(tcx, tcx.def_span(id)),
+                receiver,
             }))
         })
         .collect()

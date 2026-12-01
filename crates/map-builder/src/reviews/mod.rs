@@ -3,6 +3,7 @@
 
 use crate::BuildProblem;
 use crate::citations::{Citations, route_citation};
+use crate::route_roles;
 use graph_evaluator::{GraphEvaluation, RelationshipKind};
 use project_map::{
     CitationId, DependencyId, MapDependency, MapRoute, Review, RouteDescription, RouteId, UseRole,
@@ -79,15 +80,21 @@ impl Reviews {
     }
 
     /// The review of a dependency, given its evidence and the citations of
-    /// the routes that travel along it alone. An adapted injection judged on
-    /// such a route alone does not apply: only the hop marked as adapting
-    /// adapts the value (see [`crate::route_roles`]), and a relationship
-    /// marks it by citing the hop's facts, which are this dependency's
-    /// evidence.
+    /// the routes that travel along it alone: `handoffs`, which move the value
+    /// into the receiving module, and `calls`, whose only steps here are calls
+    /// on the value (into a method's receiver).
+    ///
+    /// A relationship judged on such a route alone applies with two
+    /// exceptions. An adapted injection does not: only the hop marked as
+    /// adapting adapts the value (see [`crate::route_roles`]), and a
+    /// relationship marks it by citing the hop's facts, which are this
+    /// dependency's evidence. And a role that moves something does not apply
+    /// through a call on the value, which is use, not a hand-off.
     pub(crate) fn for_dependency(
         &self,
         evidence: &[CitationId],
-        routes: &[CitationId],
+        handoffs: &[CitationId],
+        calls: &[CitationId],
     ) -> Review<RouteDescription> {
         self.combine(|placed| {
             let cites = |among: &[CitationId]| {
@@ -96,7 +103,9 @@ impl Reviews {
                     .iter()
                     .any(|citation| among.contains(citation))
             };
-            cites(evidence) || (placed.role != UseRole::AdaptedInjection && cites(routes))
+            cites(evidence)
+                || (placed.role != UseRole::AdaptedInjection && cites(handoffs))
+                || (!route_roles::moves(&placed.role) && cites(calls))
         })
     }
 

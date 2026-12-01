@@ -88,6 +88,10 @@ pub struct ItemRecord {
     pub exported: bool,
     pub signature: Option<String>,
     pub span: Option<Span>,
+    /// A method that takes `self`: its argument 0 is the value it is called
+    /// on, not a value handed to it.
+    #[serde(default)]
+    pub receiver: bool,
 }
 
 /// A `use` item naming a definition in another crate.

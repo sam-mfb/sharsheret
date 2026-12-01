@@ -1,4 +1,4 @@
-use consumer::{Parts, consume};
+use consumer::{Parts, Save, consume};
 use supplier::{Backups, OsBackups};
 
 fn main() {
@@ -16,8 +16,11 @@ fn main() {
     let built = consumer::build_with(|| Box::new(OsBackups));
     let _later = consumer::write_later(Box::new(OsBackups));
     let run = |p: &Parts| consume(p);
+    let shared: &dyn Backups = &OsBackups;
+    let both = shared.save();
+    let kept = consumer::Keeper::new(Box::new(OsBackups)).write_kept();
     println!(
-        "{} {} {} {} {} {:?} {} {} {} {}",
+        "{} {} {} {} {} {:?} {} {} {} {} {} {}",
         run(&parts),
         direct,
         wrapped,
@@ -27,6 +30,8 @@ fn main() {
         counted,
         folded,
         built,
+        both,
+        kept,
         consumer::file_name()
     );
 }

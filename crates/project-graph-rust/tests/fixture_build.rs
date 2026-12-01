@@ -637,3 +637,32 @@ fn routes_that_stay_in_one_module_end_at_the_module() {
     assert!(at_module > 0, "some outside use stays in one module");
     assert!(detailed > 0, "routes that cross modules keep their items");
 }
+
+#[test]
+fn a_value_a_method_is_called_on_is_its_self_and_one_handed_to_an_associated_function_an_argument()
+{
+    let graph = graph();
+    let places: Vec<&Endpoint> = graph
+        .routes
+        .values()
+        .flat_map(|route| route.hops.iter().map(|hop| &hop.to))
+        .collect();
+    let place = |owner: &str, projection: &str| Endpoint::Place {
+        owner: ItemId(owner.into()),
+        projection: projection.into(),
+    };
+    // `main` calls consumer's provided `Save::save` on the supplier's
+    // `OsBackups`: the value is the method's `self`, not its argument 0.
+    let save = "consumer/lib:consumer::Save::save";
+    assert!(places.contains(&&place(save, "self")), "{places:#?}");
+    assert!(!places.contains(&&place(save, "argument 0")));
+    // `Keeper::new(backups)`, which takes no `self`, is handed the value as
+    // its argument 0. Its item is named by its impl block's number.
+    let handed_to_new = places.iter().any(|to| {
+        matches!(to, Endpoint::Place { owner, projection }
+            if owner.0.starts_with("consumer/lib:consumer::{impl#")
+                && owner.0.ends_with("}::new")
+                && projection == "argument 0")
+    });
+    assert!(handed_to_new, "{places:#?}");
+}

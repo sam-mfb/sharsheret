@@ -331,3 +331,44 @@ fn an_adapted_injection_with_no_marked_hop_passes_the_value_on_in_full() {
         ]
     );
 }
+
+#[test]
+fn a_step_into_a_method_s_receiver_is_a_call_on_the_value_and_takes_no_role() {
+    // server calls a method of mcp's on the value it holds: the hop lands
+    // on the method's `self`. That is use, not a hand-off, even with a
+    // moving role of its own.
+    let mut routes = injection_route(judged(UseRole::FullInjection));
+    let route = routes.values_mut().next().unwrap();
+    let HopTarget::Project { point, .. } = &mut route.hops[3].to else {
+        unreachable!("the fixture's hops are in the project");
+    };
+    point.item = Some("Mcp::serve.self".into());
+    route.hops[3].role = Some(UseRole::FullInjection);
+    assert_eq!(
+        roles(&steps(&routes)),
+        [
+            (dependency("program", "keymode"), UseRole::Wires),
+            (dependency("program", "server"), UseRole::FullInjection),
+        ]
+    );
+}
+
+#[test]
+fn a_step_into_an_argument_named_self_in_source_is_a_hand_off() {
+    // The TypeScript grapher names a parameter written `self` in source
+    // `self (named)`, so a value passed to it is handed over.
+    let mut routes = injection_route(judged(UseRole::FullInjection));
+    let route = routes.values_mut().next().unwrap();
+    let HopTarget::Project { point, .. } = &mut route.hops[3].to else {
+        unreachable!("the fixture's hops are in the project");
+    };
+    point.item = Some("serve.self (named)".into());
+    assert_eq!(
+        roles(&steps(&routes)),
+        [
+            (dependency("program", "keymode"), UseRole::Wires),
+            (dependency("program", "server"), UseRole::FullInjection),
+            (dependency("server", "mcp"), UseRole::FullInjection),
+        ]
+    );
+}

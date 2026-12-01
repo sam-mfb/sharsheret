@@ -221,3 +221,16 @@ show(Traces.stepsOf(route('wires')));"
     ));
     assert_eq!(out.trim(), "s>p:wires");
 }
+
+#[test]
+fn a_step_into_a_method_s_receiver_is_not_traced() {
+    // b's code calls a method on the value: use, not a hand-off.
+    let out = run(&format!(
+        "{ROUTE}
+const r = route('injects');
+r.hops[3].receiver = true;
+r.hops[3].role = 'injects';
+show(Traces.stepsOf(r));"
+    ));
+    assert_eq!(out.trim(), "s>p:wires p>a:injects");
+}

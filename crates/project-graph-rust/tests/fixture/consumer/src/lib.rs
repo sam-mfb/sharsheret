@@ -71,6 +71,32 @@ pub fn build_with<F: FnOnce() -> Box<dyn Backups>>(make: F) -> u32 {
     make().write()
 }
 
+/// A provided method a caller calls on the supplier it holds: the value
+/// arrives here as `self`, and the call on it is made here.
+pub trait Save: Backups {
+    fn save(&self) -> u32 {
+        self.write()
+    }
+}
+
+impl<T: Backups + ?Sized> Save for T {}
+
+/// Keeps the supplier it is handed, as an argument of an associated
+/// function that does not take `self`.
+pub struct Keeper {
+    pub backups: Box<dyn Backups>,
+}
+
+impl Keeper {
+    pub fn new(backups: Box<dyn Backups>) -> Self {
+        Keeper { backups }
+    }
+
+    pub fn write_kept(&self) -> u32 {
+        self.backups.write()
+    }
+}
+
 /// Ordinary cross-crate impl: `consumer` implements `supplier`'s `Backups`
 /// trait for its own type.
 pub struct LocalBackups;

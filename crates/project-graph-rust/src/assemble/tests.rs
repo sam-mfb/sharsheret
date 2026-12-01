@@ -43,6 +43,7 @@ fn item(crate_name: &str, crate_id: &str, path: &str, kind: r::ItemKind) -> r::R
         exported: true,
         signature: None,
         span: Some(span(0)),
+        receiver: false,
     })
 }
 
@@ -841,4 +842,60 @@ fn impl_routes_run_from_used_endpoint_to_the_unit_writing_the_impl() {
             ),
         ]
     );
+}
+
+#[test]
+fn a_method_s_receiver_parameter_is_named_self_and_other_arguments_by_position() {
+    // `consume` passes an OsBackups into `supplier::Backups::sync` as its
+    // argument 0, where the trait call is made. When `sync` takes `self`,
+    // that is a call on the value and the place is named `self`; when it is
+    // an associated function such as `Backups::new(x)`, the value is handed
+    // to it as `argument 0`.
+    let place = |takes_self: bool| {
+        let sync = def("supplier", SUPPLIER, "::Backups::sync");
+        let mut crates = crates();
+        crates[0].extend([
+            item("supplier", SUPPLIER, "::OsBackups", r::ItemKind::Type),
+            os_backups_implements(),
+            r::Record::Item(r::ItemRecord {
+                def: sync.clone(),
+                kind: r::ItemKind::Method,
+                exported: true,
+                signature: None,
+                span: Some(span(0)),
+                receiver: takes_self,
+            }),
+        ]);
+        let param = r::Node::Param {
+            function: sync,
+            index: 0,
+        };
+        crates[1].extend([
+            flow(
+                r::Node::Type(def("supplier", SUPPLIER, "::OsBackups")),
+                local("::consume", 2),
+                r::FlowKind::Coerce,
+            ),
+            flow(local("::consume", 2), param.clone(), r::FlowKind::Pass),
+            receiver(param, 10),
+        ]);
+        let graph = graph(&workspace(), &crates, snapshot());
+        let traced = traced_routes(&graph);
+        let hops: Vec<Endpoint> = traced
+            .iter()
+            .flat_map(|route| route.hops.iter().map(|hop| hop.to.clone()))
+            .collect();
+        hops.into_iter()
+            .find_map(|to| match to {
+                Endpoint::Place { owner, projection }
+                    if owner.0 == "supplier/lib:supplier::Backups::sync" =>
+                {
+                    Some(projection)
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("no hop into sync: {traced:#?}"))
+    };
+    assert_eq!(place(true), "self");
+    assert_eq!(place(false), "argument 0");
 }
