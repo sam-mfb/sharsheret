@@ -3,9 +3,9 @@
 //! JSON strings here.
 
 use project_map::{
-    CitationId, DependencyId, EvidenceKind, HopSupport, ItemKind, Location, MapEvidence,
-    MapRouteEnd, ModuleDescription, ModuleId, ModuleKind, OutsidePoint, ProjectMap, ProjectPoint,
-    Review, RouteDescription, RouteId, RoutePoint, Status, UseRole,
+    CitationId, DependencyId, EvidenceKind, HopLink, HopSupport, HopTarget, ItemKind, Location,
+    MapEvidence, MapRouteEnd, ModuleDescription, ModuleId, ModuleKind, OutsidePoint, ProjectMap,
+    ProjectPoint, Review, RouteDescription, RouteId, RoutePoint, Status, UseRole,
 };
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -221,6 +221,10 @@ pub struct HopView {
     /// Present only for a possible hop with a stated condition.
     pub condition: Option<String>,
     pub role: Option<String>,
+    /// How the hop joins its modules, so the page can tell each step's role
+    /// as `map-builder` does: "receiver_uses_sender", "sender_uses_receiver",
+    /// "same_module" or "from_outside". None for a hop out of the project.
+    pub link: Option<&'static str>,
 }
 
 #[derive(Debug, Serialize)]
@@ -610,6 +614,10 @@ fn route_view(id: &RouteId, route: &project_map::MapRoute) -> Route {
                     support,
                     condition,
                     role: hop.role.as_ref().map(|role| role_slug(role).to_string()),
+                    link: match &hop.to {
+                        HopTarget::Project { link, .. } => Some(link_slug(link)),
+                        HopTarget::Outside(_) => None,
+                    },
                 }
             })
             .collect(),
@@ -833,6 +841,15 @@ fn kind_slug(kind: &ModuleKind) -> &'static str {
 }
 
 /// The slugs the browser script draws. `Other` keeps its text in the detail.
+fn link_slug(link: &HopLink) -> &'static str {
+    match link {
+        HopLink::ReceiverUsesSender => "receiver_uses_sender",
+        HopLink::SenderUsesReceiver => "sender_uses_receiver",
+        HopLink::SameModule => "same_module",
+        HopLink::FromOutside => "from_outside",
+    }
+}
+
 fn role_slug(role: &UseRole) -> &'static str {
     match role {
         UseRole::DirectUse => "uses",

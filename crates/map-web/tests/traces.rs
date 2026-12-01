@@ -21,17 +21,18 @@ fn run(script: &str) -> String {
 }
 
 /// A route from supplier `s` wired into program `p`, then injected into
-/// `a` and from there into `b`, judged with `role`. Its hops carry no
+/// `a` and from there into `b`, judged with `role`. Each hop's link says
+/// how it joins its modules, as the page data gives it. The hops carry no
 /// roles of their own except where the script sets them.
 const ROUTE: &str = r#"
 const route = (role) => ({
   roles: [role],
   origin: { module: "s" },
   hops: [
-    { to: { module: "p" }, role: null },
-    { to: { module: "a" }, role: null },
-    { to: { module: "a" }, role: null },
-    { to: { module: "b" }, role: null },
+    { to: { module: "p" }, role: null, link: "receiver_uses_sender" },
+    { to: { module: "a" }, role: null, link: "sender_uses_receiver" },
+    { to: { module: "a" }, role: null, link: "same_module" },
+    { to: { module: "b" }, role: null, link: "sender_uses_receiver" },
   ],
 });
 const show = (steps) => console.log(steps.map((s) => `${s.from}>${s.to}:${s.role}`).join(" "));
@@ -140,4 +141,55 @@ for (const step of Traces.stepsOf(route('injects'))) {{
             "a>b:injects -> a>b"
         ]
     );
+}
+
+#[test]
+fn a_route_that_starts_in_the_injecting_module_has_no_wiring_step() {
+    // The program p builds the implementation itself and injects it into
+    // a: the first step has the sender using the receiver, so it is the
+    // injection, as map-builder judges it, not wiring.
+    let out = run(&format!(
+        "{ROUTE}
+const r = route('injects');
+r.origin = {{ module: 'p' }};
+r.hops = r.hops.slice(1);
+show(Traces.stepsOf(r));"
+    ));
+    assert_eq!(out.trim(), "p>a:injects a>b:injects");
+}
+
+#[test]
+fn a_later_step_where_the_receiver_uses_the_sender_is_not_traced() {
+    // Only the route's first step can be wiring. map-builder gives a later
+    // step of this kind no role, so it has no arrow to light.
+    let out = run(&format!(
+        "{ROUTE}
+const r = route('injects');
+r.hops[3].link = 'receiver_uses_sender';
+show(Traces.stepsOf(r));"
+    ));
+    assert_eq!(out.trim(), "s>p:wires p>a:injects");
+}
+
+#[test]
+fn a_hop_from_outside_the_project_is_not_a_step_and_does_not_use_up_the_first() {
+    // The value comes into s from outside first; the step into p is still
+    // the route's first step along a dependency, so it is wiring.
+    let out = run(&format!(
+        "{ROUTE}
+const r = route('injects');
+r.origin = {{ module: null }};
+r.hops.unshift({{ to: {{ module: 's' }}, role: null, link: 'from_outside' }});
+show(Traces.stepsOf(r));"
+    ));
+    assert_eq!(out.trim(), "s>p:wires p>a:injects a>b:injects");
+}
+
+#[test]
+fn a_route_judged_wires_alone_traces_only_its_wiring_step() {
+    let out = run(&format!(
+        "{ROUTE}
+show(Traces.stepsOf(route('wires')));"
+    ));
+    assert_eq!(out.trim(), "s>p:wires");
 }

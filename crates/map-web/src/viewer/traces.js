@@ -3,26 +3,39 @@
 // tested outside the browser (map-web's tests run it under Node).
 const Traces = (() => {
   const moving = (role) => role === "wires" || role === "injects" || role === "adapts" || role === "supplies";
-  const injecting = (role) => role === "injects" || role === "adapts";
+
+  // The role of a step of a route judged `routeRole`, from how the step's
+  // hop joins its modules and whether it is the route's first step. The
+  // same rule as map-builder's route_roles, so the step has an arrow.
+  function stepRole(routeRole, link, first) {
+    if (link === "receiver_uses_sender" && first &&
+        (routeRole === "wires" || routeRole === "injects" || routeRole === "adapts")) return "wires";
+    if (link === "sender_uses_receiver" &&
+        (routeRole === "injects" || routeRole === "adapts" || routeRole === "supplies")) return routeRole;
+    return null;
+  }
 
   // The route's steps from one project module to the next, sender first,
-  // each with its role. A hop's own moving role wins. Otherwise the first
-  // step, from the supplier into the program, is wiring, and each later
-  // step takes the route's injection: full or adapted. map-builder gives
-  // each step's dependency the same role, so each has an arrow.
+  // each with the role map-builder gives the step's dependency. A hop's
+  // own moving role wins. Otherwise the route's first moving role decides
+  // by the hop's link: the route's first step, where the receiver uses the
+  // sender, is wiring; a step where the sender uses the receiver takes the
+  // route's injection or supplied input. Other steps have no role here, so
+  // they are not traced.
   function stepsOf(route) {
-    const injection = route.roles.find(injecting) || "injects";
+    const routeRole = route.roles.find(moving) || null;
     const steps = [];
-    let at = route.origin.module;
-    for (const hop of route.hops) {
-      const next = hop.to.module;
-      if (!next || next === at) continue;
-      if (at) {
-        const role = moving(hop.role) ? hop.role : steps.length ? injection : "wires";
-        steps.push({ from: at, to: next, role });
-      }
-      at = next;
-    }
+    let first = true;
+    route.hops.forEach((hop, index) => {
+      const sender = index === 0 ? route.origin.module : route.hops[index - 1].to.module;
+      const receiver = hop.to.module;
+      // As in map-builder, only a hop along a dependency is a step.
+      const alongDependency = hop.link === "receiver_uses_sender" || hop.link === "sender_uses_receiver";
+      if (!alongDependency || !sender || !receiver) return;
+      const role = moving(hop.role) ? hop.role : routeRole && stepRole(routeRole, hop.link, first);
+      first = false;
+      if (role && sender !== receiver) steps.push({ from: sender, to: receiver, role });
+    });
     return steps;
   }
 
