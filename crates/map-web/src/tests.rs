@@ -73,6 +73,7 @@ fn page_data_counts_set_aside_routes_separately_and_keeps_reasons() {
         .iter()
         .find(|r| r["id"] == id.0)
         .unwrap();
-    assert_eq!(route["review"]["status"], "set_aside");
-    assert_eq!(route["review"]["reason"], "Routine call.");
+    let review = &data["route_reviews"][route["review"].as_u64().unwrap() as usize];
+    assert_eq!(review["status"], "set_aside");
+    assert_eq!(review["reason"], "Routine call.");
 }

@@ -7,6 +7,9 @@
   // (see derive): in Planned and Changes, an update's new judgment replaces
   // the one found in code.
   const source = JSON.parse(document.getElementById("map-data").textContent);
+  // Routes name their review by its place in route_reviews, where each
+  // distinct review is stored once; give each route its review back.
+  for (const route of source.routes) route.review = source.route_reviews[route.review];
   let graph = source;
   // The map names its layers; modules whose layer is not listed are in map-web's
   // Unassigned band, which the view adds to the list.
