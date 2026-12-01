@@ -3,13 +3,13 @@
 
 use crate::BuildProblem;
 use crate::citations::{fact_citation, route_citation};
-use crate::points::{item_of, module_of};
+use crate::points::{is_receiver, item_of, module_of};
 use crate::reviews::Reviews;
 use crate::route_roles;
 use project_graph::{Endpoint, Fact, FactKind, GraphRef, ModuleId, ProjectGraph};
 use project_map::{
-    CitationId, DependencyId, HopLink, MapDependency, MapRoute, Review, RouteDescription, RouteId,
-    Status,
+    CitationId, DependencyId, HopLink, HopTarget, MapDependency, MapRoute, Review,
+    RouteDescription, RouteId, Status,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -90,7 +90,10 @@ impl Dependencies {
         routes: &BTreeMap<RouteId, MapRoute>,
         reviews: &Reviews,
     ) -> BTreeMap<DependencyId, MapDependency> {
+        // The routes along one dependency alone: hand-offs, and calls on the
+        // value, whose every step along it is into a method's receiver.
         let mut single: BTreeMap<DependencyId, Vec<CitationId>> = BTreeMap::new();
+        let mut calls: BTreeMap<DependencyId, Vec<CitationId>> = BTreeMap::new();
         let mut along: BTreeMap<DependencyId, Vec<&Review<RouteDescription>>> = BTreeMap::new();
         for (id, route) in routes {
             let travelled: BTreeSet<DependencyId> = (0..route.hops.len())
@@ -103,8 +106,17 @@ impl Dependencies {
                     .push(&route.description);
             }
             if let [only] = Vec::from_iter(travelled).as_slice() {
-                single
-                    .entry(only.clone())
+                let call_on_value = (0..route.hops.len())
+                    .filter(|hop| route.hop_dependency(*hop).as_ref() == Some(only))
+                    .all(|hop| match &route.hops[hop].to {
+                        HopTarget::Project { point, .. } => is_receiver(point),
+                        HopTarget::Outside(_) => false,
+                    });
+                let kind = match call_on_value {
+                    true => &mut calls,
+                    false => &mut single,
+                };
+                kind.entry(only.clone())
                     .or_default()
                     .push(route_citation(&project_graph::RouteId(id.0.clone())));
             }
@@ -113,10 +125,11 @@ impl Dependencies {
         self.found
             .into_iter()
             .map(|(id, evidence)| {
-                let routes = single.remove(&id).unwrap_or_default();
+                let handoffs = single.remove(&id).unwrap_or_default();
+                let calls = calls.remove(&id).unwrap_or_default();
                 let description = set_aside(
                     route_roles::with_steps(
-                        reviews.for_dependency(&evidence, &routes),
+                        reviews.for_dependency(&evidence, &handoffs, &calls),
                         &steps.remove(&id).unwrap_or_default(),
                     ),
                     &along.remove(&id).unwrap_or_default(),

@@ -98,6 +98,7 @@ fn graph() -> ProjectGraph {
                 ItemKind::Method,
             ),
             item("entropy_os::OsEntropy", "entropy-os", ItemKind::Type),
+            item("web::FixedEntropy", "web", ItemKind::Type),
         ]),
         facts: BTreeMap::from([
             fact(
@@ -143,6 +144,20 @@ fn graph() -> ProjectGraph {
                 place("web::Sessions::new", "argument 1"),
             ),
             fact(
+                "f-web-builds",
+                "web",
+                it("web::FixedEntropy"),
+                FactKind::Construct,
+                place("web::Sessions::new", "_4"),
+            ),
+            fact(
+                "f-web-calls-on",
+                "web",
+                place("web::Sessions::new", "_4"),
+                FactKind::Pass,
+                place("entropy::Entropy::random_chars", "self"),
+            ),
+            fact(
                 "f-call-on",
                 "web",
                 place("web::Sessions::new", "argument 1"),
@@ -150,26 +165,52 @@ fn graph() -> ProjectGraph {
                 place("entropy::Entropy::random_chars", "self"),
             ),
         ]),
-        routes: BTreeMap::from([(
-            RouteId("r".into()),
-            Route {
-                use_sites: vec![FactId("f-web-calls-entropy".into())],
-                origin: it("entropy_os::OsEntropy"),
-                hops: [
-                    (place("app::main", "_1"), "f-coerce"),
-                    (place("web::Sessions::new", "argument 1"), "f-pass-web"),
-                    (place("entropy::Entropy::random_chars", "self"), "f-call-on"),
-                ]
-                .into_iter()
-                .map(|(to, f)| Hop {
-                    to,
-                    facts: vec![FactId(f.into())],
-                    support: Support::Established,
-                })
-                .collect(),
-                end: RouteEnd::ReachedUse,
-            },
-        )]),
+        routes: BTreeMap::from([
+            // web builds its own FixedEntropy and calls random_chars on it:
+            // a route along web -> entropy alone, whose one step is a call.
+            (
+                RouteId("r-local".into()),
+                Route {
+                    use_sites: vec![FactId("f-web-calls-entropy".into())],
+                    origin: it("web::FixedEntropy"),
+                    hops: [
+                        (place("web::Sessions::new", "_4"), "f-web-builds"),
+                        (
+                            place("entropy::Entropy::random_chars", "self"),
+                            "f-web-calls-on",
+                        ),
+                    ]
+                    .into_iter()
+                    .map(|(to, f)| Hop {
+                        to,
+                        facts: vec![FactId(f.into())],
+                        support: Support::Established,
+                    })
+                    .collect(),
+                    end: RouteEnd::ReachedUse,
+                },
+            ),
+            (
+                RouteId("r".into()),
+                Route {
+                    use_sites: vec![FactId("f-web-calls-entropy".into())],
+                    origin: it("entropy_os::OsEntropy"),
+                    hops: [
+                        (place("app::main", "_1"), "f-coerce"),
+                        (place("web::Sessions::new", "argument 1"), "f-pass-web"),
+                        (place("entropy::Entropy::random_chars", "self"), "f-call-on"),
+                    ]
+                    .into_iter()
+                    .map(|(to, f)| Hop {
+                        to,
+                        facts: vec![FactId(f.into())],
+                        support: Support::Established,
+                    })
+                    .collect(),
+                    end: RouteEnd::ReachedUse,
+                },
+            ),
+        ]),
         gaps: vec![],
     }
 }
@@ -267,4 +308,57 @@ console.log(route.hops.map((hop) => hop.receiver).join(" "));
             "false false true"
         ]
     );
+}
+
+/// The map from these answers, recorded in the piece `piece` of the graph's
+/// workbook.
+fn built(edits: Vec<(&str, &str, Vec<&str>)>) -> project_map::ProjectMap {
+    let graph = graph();
+    let workbook = present(
+        &graph,
+        &Presentation {
+            page_size: 20,
+            source: &ByteOffsets,
+            command: Some("sst eval"),
+            clusters: &ClusterPlan::proposed(),
+        },
+    );
+    let mut answers = Answers::new();
+    for (piece, kind, cite) in edits {
+        answers = record(
+            &workbook,
+            &answers,
+            Edit::Relate {
+                piece: PieceId(piece.into()),
+                kind: kind.into(),
+                reason: "A reason.".into(),
+                cite: cite.into_iter().map(String::from).collect(),
+            },
+        )
+        .expect("the relationship is valid")
+        .answers;
+    }
+    let assembled = assemble(&workbook, &answers).expect("valid evaluation");
+    let built = build_map(&graph, &assembled.evaluation).expect("graph matches");
+    assert!(built.problems.is_empty(), "{:?}", built.problems);
+    built.map
+}
+
+#[test]
+fn a_route_along_one_dependency_whose_only_step_is_a_call_on_the_value_moves_nothing() {
+    // Judged full injection on the route alone, it still reaches web ->
+    // entropy only as a call on the value: no moving role.
+    let map = built(vec![(
+        "routes/entropy+web",
+        "full-injection",
+        vec!["route:r-local"],
+    )]);
+    assert_eq!(role_of(&map, "web", "entropy"), Vec::<UseRole>::new());
+    // A direct use judged on the same route still applies.
+    let map = built(vec![(
+        "routes/entropy+web",
+        "direct-use",
+        vec!["route:r-local"],
+    )]);
+    assert_eq!(role_of(&map, "web", "entropy"), [UseRole::DirectUse]);
 }

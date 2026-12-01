@@ -104,7 +104,7 @@ fn step_role(route_role: &UseRole, link: &HopLink, first: bool) -> Option<UseRol
 
 /// Whether in this role an implementation or value moves from one module to
 /// another.
-fn moves(role: &UseRole) -> bool {
+pub(crate) fn moves(role: &UseRole) -> bool {
     matches!(
         role,
         UseRole::Wires
