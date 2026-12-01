@@ -284,6 +284,8 @@ pub fn view(map: &ProjectMap) -> View {
             direct.entry(key).or_default().push(id.0.clone());
         }
     }
+    let current_wiring = wiring_directions(&map.routes, false);
+    let planned_wiring = wiring_directions(&map.routes, true);
     let edges: Vec<Edge> = map
         .dependencies
         .iter()
@@ -291,11 +293,17 @@ pub fn view(map: &ProjectMap) -> View {
             let (from, to) = (id.from.0.as_str(), id.to.0.as_str());
             let roles =
                 judged_roles(&dependency.description).unwrap_or_else(|| vec!["unreviewed".into()]);
+            let edge_wiring = match dependency.status {
+                Status::ProposedAddition => planned_wiring.get(id),
+                _ => current_wiring.get(id),
+            }
+            .copied()
+            .unwrap_or_default();
             Edge {
                 status: status_slug(&dependency.status),
                 from: from.into(),
                 to: to.into(),
-                arrows: arrows(from, to, &roles),
+                arrows: arrows_with_wiring(from, to, &roles, edge_wiring),
                 roles,
                 other_roles: other_roles(&dependency.description),
                 detail: review_reason(&dependency.description),
@@ -306,7 +314,12 @@ pub fn view(map: &ProjectMap) -> View {
                     Status::ProposedUpdate { proposed } => {
                         let mut update =
                             connection_update(&dependency.description, proposed, false);
-                        update.arrows = arrows(from, to, &update.roles);
+                        update.arrows = arrows_with_wiring(
+                            from,
+                            to,
+                            &update.roles,
+                            planned_wiring.get(id).copied().unwrap_or_default(),
+                        );
                         Some(update)
                     }
                     _ => None,
@@ -784,6 +797,86 @@ fn status_slug<D>(status: &Status<D>) -> &'static str {
     }
 }
 
+/// Which way(s) a `wires` role moves along a dependency `from -> to`, from
+/// the `wires` hops of the routes that travel along it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct WiringDirection {
+    /// A `wires` step moves `to -> from` (`HopLink::ReceiverUsesSender`).
+    to_from: bool,
+    /// A `wires` step moves `from -> to` (`HopLink::SenderUsesReceiver`).
+    from_to: bool,
+}
+
+/// For each dependency with a `wires` route step, records which way the wired
+/// implementation is handed along it, using each hop's link and the same step
+/// rule as `map-builder`'s `route_roles` and `traces.js`.
+fn wiring_directions(
+    routes: &BTreeMap<RouteId, project_map::MapRoute>,
+    planned: bool,
+) -> BTreeMap<DependencyId, WiringDirection> {
+    let mut directions: BTreeMap<DependencyId, WiringDirection> = BTreeMap::new();
+    for route in routes.values() {
+        let description = match (&route.status, planned) {
+            (Status::ProposedAddition, false) | (Status::ProposedRemoval, true) => continue,
+            (Status::ProposedUpdate { proposed }, true) => proposed,
+            _ => &route.description,
+        };
+        let Review::Judged { judgment, .. } = description else {
+            continue;
+        };
+        let route_role = std::iter::once(&judgment.role)
+            .chain(&judgment.other_roles)
+            .find(|role| is_moving_use_role(role));
+        let mut first = true;
+        for (index, hop) in route.hops.iter().enumerate() {
+            let Some(dependency) = route.hop_dependency(index) else {
+                continue;
+            };
+            let HopTarget::Project { link, .. } = &hop.to else {
+                continue;
+            };
+            let step = match (&hop.role, route_role) {
+                (Some(own), _) if is_moving_use_role(own) => Some(own),
+                (_, Some(r)) => match (r, link) {
+                    (
+                        UseRole::Wires | UseRole::FullInjection,
+                        HopLink::ReceiverUsesSender | HopLink::SenderUsesReceiver,
+                    ) if first => Some(&UseRole::Wires),
+                    (UseRole::AdaptedInjection, HopLink::ReceiverUsesSender) if first => {
+                        Some(&UseRole::Wires)
+                    }
+                    (
+                        UseRole::FullInjection | UseRole::AdaptedInjection | UseRole::SuppliesInput,
+                        HopLink::SenderUsesReceiver,
+                    ) => Some(r),
+                    _ => None,
+                },
+                _ => None,
+            };
+            first = false;
+            if step == Some(&UseRole::Wires) {
+                let entry = directions.entry(dependency).or_default();
+                match link {
+                    HopLink::ReceiverUsesSender => entry.to_from = true,
+                    HopLink::SenderUsesReceiver => entry.from_to = true,
+                    HopLink::SameModule | HopLink::FromOutside => {}
+                }
+            }
+        }
+    }
+    directions
+}
+
+fn is_moving_use_role(role: &UseRole) -> bool {
+    matches!(
+        role,
+        UseRole::Wires
+            | UseRole::FullInjection
+            | UseRole::AdaptedInjection
+            | UseRole::SuppliesInput
+    )
+}
+
 /// The arrows for a dependency from `from` to `to` with these role slugs.
 /// The dependency runs from the module whose code uses the other.
 ///
@@ -795,14 +888,25 @@ fn status_slug<D>(status: &Status<D>) -> &'static str {
 /// Roles that say an implementation or value moves from one module to
 /// another (wires, full-injection, adapted-injection and supplies-input)
 /// each get an arrow of their own, drawn the way it moves. Wires runs from
-/// the implementer to the module that receives the implementation, which is
-/// the dependency's `to` to its `from`. The others run from the module that
-/// passes the implementation or value to the module that receives it, which
-/// is `from` to `to`. So an implementation's arrows follow it: implementer,
-/// then the module that wires it, then each module it is injected into.
-/// Each is a separate claim about where something goes, and a traced route
-/// lights them one at a time, so none shares a head with another role.
+/// the implementer to the module that receives the implementation: `to` to
+/// `from` when the receiver uses the implementer, or `from` to `to` when the
+/// implementer hands its own implementation to a receiver it calls. Without
+/// route evidence, this helper defaults to `to` to `from`. The other moving
+/// roles run from the module that passes the implementation or value to the
+/// module that receives it (`from` to `to`). Each is a separate claim about
+/// where something goes, and a traced route lights them one at a time, so
+/// none shares a head with another role.
+#[cfg(test)]
 pub fn arrows(from: &str, to: &str, roles: &[String]) -> Vec<Arrow> {
+    arrows_with_wiring(from, to, roles, WiringDirection::default())
+}
+
+fn arrows_with_wiring(
+    from: &str,
+    to: &str,
+    roles: &[String],
+    wiring: WiringDirection,
+) -> Vec<Arrow> {
     let moves = |role: &String| MOVING_ROLES.contains(&role.as_str());
     let uses: Vec<String> = roles.iter().filter(|r| !moves(r)).cloned().collect();
     let mut arrows = vec![];
@@ -814,16 +918,28 @@ pub fn arrows(from: &str, to: &str, roles: &[String]) -> Vec<Arrow> {
         });
     }
     for role in roles.iter().filter(|r| moves(r)) {
-        let (tail, head) = if role == "wires" {
-            (to, from)
+        if role == "wires" {
+            if wiring.to_from || !wiring.from_to {
+                arrows.push(Arrow {
+                    roles: vec![role.clone()],
+                    tail: to.into(),
+                    head: from.into(),
+                });
+            }
+            if wiring.from_to {
+                arrows.push(Arrow {
+                    roles: vec![role.clone()],
+                    tail: from.into(),
+                    head: to.into(),
+                });
+            }
         } else {
-            (from, to)
-        };
-        arrows.push(Arrow {
-            roles: vec![role.clone()],
-            tail: tail.into(),
-            head: head.into(),
-        });
+            arrows.push(Arrow {
+                roles: vec![role.clone()],
+                tail: from.into(),
+                head: to.into(),
+            });
+        }
     }
     arrows
 }

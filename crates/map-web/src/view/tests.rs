@@ -917,3 +917,98 @@ fn routes_with_the_same_review_share_one_stored_copy() {
     assert_eq!(view.route_counts.current.judged, 2);
     assert_eq!(view.route_counts.current.unreviewed, 1);
 }
+
+#[test]
+fn wires_arrow_follows_the_direction_of_handing_from_hop_links() {
+    // `stray` builds its own implementation and hands it to `core` it calls
+    // (dependency stray -> core, hop link SenderUsesReceiver): wires arrow
+    // must run stray -> core, while direct-use still runs core -> stray.
+    let mut map = stray_to_core_judged(UseRole::DirectUse, vec![UseRole::Wires]);
+    let fact = CitationId("fact".into());
+    map.routes = BTreeMap::from([(
+        RouteId("r-self".into()),
+        MapRoute {
+            status: Status::Observed,
+            use_sites: vec![fact.clone()],
+            origin: RoutePoint::Project(ProjectPoint {
+                module: ModuleId("stray".into()),
+                item: Some("FakeCore".into()),
+            }),
+            hops: vec![
+                MapHop {
+                    to: HopTarget::Project {
+                        point: ProjectPoint {
+                            module: ModuleId("stray".into()),
+                            item: None,
+                        },
+                        link: HopLink::SameModule,
+                    },
+                    evidence: vec![fact.clone()],
+                    support: HopSupport::Established,
+                    role: None,
+                },
+                MapHop {
+                    to: HopTarget::Project {
+                        point: ProjectPoint {
+                            module: ModuleId("core".into()),
+                            item: None,
+                        },
+                        link: HopLink::SenderUsesReceiver,
+                    },
+                    evidence: vec![fact.clone()],
+                    support: HopSupport::Established,
+                    role: Some(UseRole::Wires),
+                },
+            ],
+            end: MapRouteEnd::ReachedUse,
+            description: judged_route(UseRole::Wires),
+        },
+    )]);
+    let v = view(&map);
+    let edge = v.edges.iter().find(|e| e.from == "stray").unwrap();
+    assert_eq!(
+        edge.arrows,
+        [
+            arrow(&["uses"], "core", "stray"),
+            arrow(&["wires"], "stray", "core"),
+        ]
+    );
+
+    // If another route on the same dependency wires in the opposite direction
+    // (core -> stray via ReceiverUsesSender), both wires arrows are drawn.
+    map.routes.insert(
+        RouteId("r-pull".into()),
+        MapRoute {
+            status: Status::Observed,
+            use_sites: vec![fact.clone()],
+            origin: RoutePoint::Project(ProjectPoint {
+                module: ModuleId("core".into()),
+                item: Some("RealCore".into()),
+            }),
+            hops: vec![MapHop {
+                to: HopTarget::Project {
+                    point: ProjectPoint {
+                        module: ModuleId("stray".into()),
+                        item: None,
+                    },
+                    link: HopLink::ReceiverUsesSender,
+                },
+                evidence: vec![fact],
+                support: HopSupport::Established,
+                role: Some(UseRole::Wires),
+            }],
+            end: MapRouteEnd::ReachedUse,
+            description: judged_route(UseRole::Wires),
+        },
+    );
+    let both = view(&map);
+    let edge = both.edges.iter().find(|e| e.from == "stray").unwrap();
+    assert_eq!(
+        edge.arrows,
+        [
+            arrow(&["uses"], "core", "stray"),
+            arrow(&["wires"], "core", "stray"),
+            arrow(&["wires"], "stray", "core"),
+        ]
+    );
+}

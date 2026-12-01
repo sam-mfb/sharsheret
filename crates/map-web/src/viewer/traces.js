@@ -8,8 +8,9 @@ const Traces = (() => {
   // hop joins its modules and whether it is the route's first step. The
   // same rule as map-builder's route_roles, so the step has an arrow.
   function stepRole(routeRole, link, first) {
-    if (link === "receiver_uses_sender" && first &&
-        (routeRole === "wires" || routeRole === "injects" || routeRole === "adapts")) return "wires";
+    if (first && (link === "receiver_uses_sender" || link === "sender_uses_receiver") &&
+        (routeRole === "wires" || routeRole === "injects")) return "wires";
+    if (first && link === "receiver_uses_sender" && routeRole === "adapts") return "wires";
     if (link === "sender_uses_receiver" &&
         (routeRole === "injects" || routeRole === "adapts" || routeRole === "supplies")) return routeRole;
     return null;
@@ -18,10 +19,12 @@ const Traces = (() => {
   // The route's steps from one project module to the next, sender first,
   // each with the role map-builder gives the step's dependency. A hop's
   // own moving role wins. Otherwise the route's first moving role decides
-  // by the hop's link: the route's first step, where the receiver uses the
-  // sender, is wiring; a step where the sender uses the receiver takes the
-  // route's injection or supplied input. Other steps have no role here, so
-  // they are not traced.
+  // by the hop's link: for wires or full injection, the first step between
+  // modules is wiring whichever side makes the call; for adapted injection,
+  // a first step where the receiver uses the sender is wiring, and a step
+  // where the sender uses the receiver is adapted injection; later steps
+  // where the sender uses the receiver take the route's injection or
+  // supplied input. Other steps have no role here, so they are not traced.
   function stepsOf(route) {
     const routeRole = route.roles.find(moving) || null;
     const steps = [];

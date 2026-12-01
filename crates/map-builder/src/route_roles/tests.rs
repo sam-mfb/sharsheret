@@ -247,3 +247,56 @@ fn the_reason_names_each_role_s_routes_and_copies_nothing_the_evaluator_wrote_ab
 fn no_steps_leave_the_review_as_it_was() {
     assert_eq!(with_steps(Review::Unreviewed, &[]), Review::Unreviewed);
 }
+
+#[test]
+fn a_route_starting_at_the_implementer_wires_its_first_step_even_when_sender_calls_receiver() {
+    // program builds its own FakeStore and passes it to server, which passes
+    // it unchanged to mcp.
+    let self_constructed = |role: UseRole| {
+        BTreeMap::from([(
+            RouteId("r".into()),
+            MapRoute {
+                status: Status::Observed,
+                use_sites: vec![],
+                origin: RoutePoint::Project(ProjectPoint {
+                    module: ModuleId("program".into()),
+                    item: Some("FakeStore".into()),
+                }),
+                hops: vec![
+                    hop("program", HopLink::SameModule, None),
+                    hop("server", HopLink::SenderUsesReceiver, None),
+                    hop("mcp", HopLink::SenderUsesReceiver, None),
+                ],
+                end: MapRouteEnd::ReachedUse,
+                description: judged(role),
+            },
+        )])
+    };
+
+    // Judged full-injection: first cross-module step is wires, later step is full-injection.
+    let full = steps(&self_constructed(UseRole::FullInjection));
+    assert_eq!(
+        roles(&full),
+        [
+            (dependency("program", "server"), UseRole::Wires),
+            (dependency("server", "mcp"), UseRole::FullInjection),
+        ]
+    );
+
+    // Judged wires alone: only the first cross-module step is wires.
+    let wired = steps(&self_constructed(UseRole::Wires));
+    assert_eq!(
+        roles(&wired),
+        [(dependency("program", "server"), UseRole::Wires)]
+    );
+
+    // Judged adapted-injection: an adapter's own route keeps adapted-injection on its first step.
+    let adapted = steps(&self_constructed(UseRole::AdaptedInjection));
+    assert_eq!(
+        roles(&adapted),
+        [
+            (dependency("program", "server"), UseRole::AdaptedInjection),
+            (dependency("server", "mcp"), UseRole::AdaptedInjection),
+        ]
+    );
+}

@@ -514,3 +514,125 @@ fn commands_accept_routes_by_the_id_map_toml_shows() {
     assert_eq!(outcome, Outcome::Done);
     assert_eq!(text, "Recorded the reopening of route:r-write.\n");
 }
+
+#[test]
+fn relate_and_check_warn_when_full_injection_starts_at_the_implementers_construction() {
+    use project_graph::{
+        BuildUnit, Dispatch, Endpoint, Fact, FactId, FactKind, Hop, Item, ItemId, ItemKind, Module,
+        ModuleId, Route, RouteEnd, RouteId, Support, UnitId, Visibility,
+    };
+    let mut graph = fixture::graph();
+    graph.modules.insert(
+        ModuleId("server".into()),
+        Module {
+            name: "server".into(),
+            root: "crates/server".into(),
+        },
+    );
+    graph.units.insert(
+        UnitId("server/lib".into()),
+        BuildUnit {
+            module: ModuleId("server".into()),
+            target: "lib".into(),
+            settings: Default::default(),
+        },
+    );
+    graph.items.insert(
+        ItemId("app::FakeStore".into()),
+        Item {
+            module: ModuleId("app".into()),
+            name: "FakeStore".into(),
+            kind: ItemKind::Type,
+            visibility: Visibility::Exported,
+            signature: None,
+            declaration: None,
+        },
+    );
+    graph.items.insert(
+        ItemId("server::new".into()),
+        Item {
+            module: ModuleId("server".into()),
+            name: "new".into(),
+            kind: ItemKind::Function,
+            visibility: Visibility::Exported,
+            signature: None,
+            declaration: None,
+        },
+    );
+    let it = |id: &str| Endpoint::Item(ItemId(id.into()));
+    for (id, subject, kind, object) in [
+        (
+            "f-app-server",
+            it("app::main"),
+            FactKind::Call(Dispatch::Direct),
+            it("server::new"),
+        ),
+        (
+            "f-self-construct",
+            it("app::main"),
+            FactKind::Construct,
+            it("app::FakeStore"),
+        ),
+        (
+            "f-app-pass",
+            it("app::main"),
+            FactKind::Pass,
+            it("server::new"),
+        ),
+    ] {
+        graph.facts.insert(
+            FactId(id.into()),
+            Fact {
+                unit: UnitId("app/lib".into()),
+                subject,
+                kind,
+                object,
+                site: None,
+            },
+        );
+    }
+    graph.routes.insert(
+        RouteId("r-self".into()),
+        Route {
+            use_sites: vec![],
+            origin: it("app::FakeStore"),
+            hops: vec![
+                Hop {
+                    to: it("app::main"),
+                    facts: vec![FactId("f-self-construct".into())],
+                    support: Support::Established,
+                },
+                Hop {
+                    to: it("server::new"),
+                    facts: vec![FactId("f-app-pass".into())],
+                    support: Support::Established,
+                },
+            ],
+            end: RouteEnd::ReachedUse,
+        },
+    );
+    let session = Session::of(&graph);
+    let (outcome, text) = session.run(&[
+        "relate",
+        "routes/app+server",
+        "--kind",
+        "full-injection",
+        "--reason",
+        "app hands FakeStore to server.",
+        "--cite",
+        "r-self",
+    ]);
+    assert_eq!(outcome, Outcome::Done);
+    assert!(
+        text.contains(
+            "Warning (relationship routes/app+server#1): route:r-self starts at app's own construction"
+        ),
+        "{text}"
+    );
+    let (outcome, check_out) = session.run(&["check"]);
+    assert_eq!(outcome, Outcome::Done);
+    assert!(check_out.contains("0 problems, 1 warnings;"), "{check_out}");
+    let (outcome, submit_out) = session.run(&["submit"]);
+    assert_eq!(outcome, Outcome::Done, "{submit_out}");
+    assert!(submit_out.contains("Submitted."), "{submit_out}");
+}
