@@ -237,7 +237,7 @@ pub struct EndView {
 
 #[derive(Debug, Serialize)]
 pub struct ReviewView {
-    /// "judged", "deferred", "set_aside" (routes only) or "unreviewed".
+    /// "judged", "deferred", "set_aside" (routes and dependencies) or "unreviewed".
     pub status: &'static str,
     pub reason: Option<String>,
     pub primary: Option<String>,
@@ -296,7 +296,7 @@ pub fn view(map: &ProjectMap) -> View {
                 detail: review_reason(&dependency.description),
                 evidence: dependency.evidence.iter().map(citation).collect(),
                 routes: direct.remove(id).unwrap_or_default(),
-                review: review_view(&dependency.description),
+                review: connection_review_view(&dependency.description),
                 update: match &dependency.status {
                     Status::ProposedUpdate { proposed } => {
                         let mut update =
@@ -446,7 +446,7 @@ fn connection_update(
         detail: review_reason(after),
         arrows: vec![],
         injection,
-        review: review_view(after),
+        review: connection_review_view(after),
         changes,
     }
 }
@@ -582,12 +582,6 @@ fn route_view(id: &RouteId, route: &project_map::MapRoute) -> Route {
         }) => item.clone(),
         _ => origin.label.clone(),
     };
-    let update = update.map(|mut update| {
-        if update.review.status == "deferred" {
-            update.review.status = "set_aside";
-        }
-        update
-    });
     Route {
         id: id.0.clone(),
         status: status_slug(&route.status),
@@ -633,7 +627,7 @@ fn route_view(id: &RouteId, route: &project_map::MapRoute) -> Route {
                 reason: Some(reason.clone()),
             },
         },
-        review: route_review_view(&route.description),
+        review: connection_review_view(&route.description),
         update,
     }
 }
@@ -690,7 +684,10 @@ fn review_reason<T>(review: &Review<T>) -> String {
     }
 }
 
-fn route_review_view(review: &Review<RouteDescription>) -> ReviewView {
+/// The review of a route or dependency. Either is deferred only when set
+/// aside: a route the evaluator set aside, or a dependency whose routes all
+/// were. The page shows and counts both as set aside, not as awaiting review.
+fn connection_review_view(review: &Review<RouteDescription>) -> ReviewView {
     let mut view = review_view(review);
     if view.status == "deferred" {
         view.status = "set_aside";

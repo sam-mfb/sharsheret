@@ -1091,6 +1091,11 @@
     const count = status => counts ? counts[status] : routes.filter(r => r.review.status === status).length;
     return `${count("judged")} judged, ${count("set_aside")} set aside, ${count("unreviewed")} unreviewed`;
   }
+  // The shown dependencies by review, as this view has them. A set-aside
+  // dependency, whose routes were all set aside, is not awaiting review.
+  function dependencySummary() {
+    return routeSummary(graph.edges.filter(e => statusShown(e.status)));
+  }
   function routeList(routes, grouped = true) {
     if (grouped) {
       const reasons = new Map();
@@ -1138,6 +1143,7 @@
             el("li",{},el("strong",{},"Graph. "),el("span",{class:"mono"},graph.meta.source.graph_id))]
           :el("li",{},"Draft: no source analyzed.")),
         el("p",{},`Routes: ${routeSummary(graph.routes, source.route_counts[state.show])}.`),
+        el("p",{},`Dependencies: ${dependencySummary()}.`),
         open.length?el("p",{},"Awaiting review: ",open.map(([s,k],i)=>[i?", ":"",`${k} ${REVIEW_WORDS[s].toLowerCase()}`]),"."):null,
         proposalCounts(),
         el("ul",{class:"overview"},concerns.layers.map(l=>el("li",{},el("strong",{},l.title+". "),

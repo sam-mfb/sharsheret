@@ -17,13 +17,16 @@
 //!
 //! A dependency without a judgment becomes judged by these steps, resting on
 //! the routes they come from. A judged dependency keeps its role and gains
-//! the missing roles as other roles, the routes as supporting citations and
-//! the routes' reasons.
+//! the missing roles as other roles and the routes as supporting citations.
+//! Either way the reason gains one sentence for each role the steps give,
+//! naming the routes it comes from, unless the review already cites the
+//! route with that role. The routes' own reasons are not copied:
+//! the evaluator wrote them about the whole route, often about other
+//! dependencies along it.
 
 use crate::citations::route_citation;
 use project_map::{
-    CitationId, DependencyId, HopLink, HopTarget, MapRoute, Review, RouteDescription, RouteId,
-    UseRole,
+    DependencyId, HopLink, HopTarget, MapRoute, Review, RouteDescription, RouteId, UseRole,
 };
 use std::collections::BTreeMap;
 
@@ -31,8 +34,7 @@ use std::collections::BTreeMap;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Step {
     pub role: UseRole,
-    pub route: CitationId,
-    pub reason: String,
+    pub route: RouteId,
 }
 
 /// The roles each dependency takes from the judged routes along it, in
@@ -40,16 +42,12 @@ pub(crate) struct Step {
 pub(crate) fn steps(routes: &BTreeMap<RouteId, MapRoute>) -> BTreeMap<DependencyId, Vec<Step>> {
     let mut found: BTreeMap<DependencyId, Vec<Step>> = BTreeMap::new();
     for (id, route) in routes {
-        let Review::Judged {
-            judgment, reason, ..
-        } = &route.description
-        else {
+        let Review::Judged { judgment, .. } = &route.description else {
             continue;
         };
         let route_role = std::iter::once(&judgment.role)
             .chain(&judgment.other_roles)
             .find(|role| moves(role));
-        let citation = route_citation(&project_graph::RouteId(id.0.clone()));
         let mut first = true;
         for (index, hop) in route.hops.iter().enumerate() {
             let Some(dependency) = route.hop_dependency(index) else {
@@ -67,8 +65,7 @@ pub(crate) fn steps(routes: &BTreeMap<RouteId, MapRoute>) -> BTreeMap<Dependency
             if let Some(role) = role {
                 found.entry(dependency).or_default().push(Step {
                     role,
-                    route: citation.clone(),
-                    reason: reason.clone(),
+                    route: id.clone(),
                 });
             }
         }
@@ -104,7 +101,8 @@ fn moves(role: &UseRole) -> bool {
     )
 }
 
-/// `review` with the roles, routes and reasons of `steps` added.
+/// `review` with the roles and routes of `steps` added, and a sentence
+/// for each role naming the routes that give it.
 pub(crate) fn with_steps(
     review: Review<RouteDescription>,
     steps: &[Step],
@@ -112,6 +110,30 @@ pub(crate) fn with_steps(
     let Some(first) = steps.first() else {
         return review;
     };
+    let citation = |step: &Step| route_citation(&project_graph::RouteId(step.route.0.clone()));
+    // What the dependency's own review already says: a step it already
+    // cites with the same role adds no sentence.
+    let held = |step: &Step| match &review {
+        Review::Judged {
+            judgment,
+            primary,
+            supporting,
+            ..
+        } => {
+            let cited = citation(step);
+            (judgment.role == step.role || judgment.other_roles.contains(&step.role))
+                && (*primary == cited || supporting.contains(&cited))
+        }
+        Review::Unreviewed | Review::Deferred { .. } => false,
+    };
+    let mut by_role: Vec<(&UseRole, Vec<&RouteId>)> = vec![];
+    for step in steps.iter().filter(|step| !held(step)) {
+        match by_role.iter_mut().find(|(role, _)| **role == step.role) {
+            Some((_, routes)) if routes.contains(&&step.route) => {}
+            Some((_, routes)) => routes.push(&step.route),
+            None => by_role.push((&step.role, vec![&step.route])),
+        }
+    }
     let (role, mut other_roles, mut reason, primary, mut supporting) = match review {
         Review::Judged {
             judgment,
@@ -131,7 +153,7 @@ pub(crate) fn with_steps(
             first.role.clone(),
             vec![],
             String::new(),
-            first.route.clone(),
+            citation(first),
             vec![],
         ),
     };
@@ -139,21 +161,52 @@ pub(crate) fn with_steps(
         if step.role != role && !other_roles.contains(&step.role) {
             other_roles.push(step.role.clone());
         }
-        if step.route != primary && !supporting.contains(&step.route) {
-            supporting.push(step.route.clone());
+        let cited = citation(step);
+        if cited != primary && !supporting.contains(&cited) {
+            supporting.push(cited);
         }
-        if !reason.contains(&step.reason) {
-            if !reason.is_empty() {
-                reason.push('\n');
-            }
-            reason.push_str(&step.reason);
+    }
+    for (role, routes) in by_role {
+        if !reason.is_empty() {
+            reason.push('\n');
         }
+        reason.push_str(&inherited(role, &routes));
     }
     Review::Judged {
         judgment: RouteDescription { role, other_roles },
         reason,
         primary,
         supporting,
+    }
+}
+
+/// The sentence saying this dependency takes `role` from `routes`.
+fn inherited(role: &UseRole, routes: &[&RouteId]) -> String {
+    let names: Vec<&str> = routes.iter().map(|route| route.0.as_str()).collect();
+    let (noun, verb) = match names.len() {
+        1 => ("route", "travels"),
+        _ => ("routes", "travel"),
+    };
+    let list = match names.split_last() {
+        Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
+        _ => names.join(""),
+    };
+    format!(
+        "Takes the role {} from judged {noun} {list}, which {verb} along this dependency.",
+        role_words(role)
+    )
+}
+
+fn role_words(role: &UseRole) -> &str {
+    match role {
+        UseRole::DirectUse => "direct use",
+        UseRole::Implements => "implements",
+        UseRole::Wires => "wires",
+        UseRole::SuppliesInput => "supplies input",
+        UseRole::FullInjection => "full injection",
+        UseRole::AdaptedInjection => "adapted injection",
+        UseRole::Incidental => "incidental use",
+        UseRole::Other(name) => name,
     }
 }
 

@@ -862,3 +862,28 @@ fn each_hop_tells_the_page_how_it_joins_its_modules() {
         ]
     );
 }
+
+#[test]
+fn a_dependency_set_aside_shows_as_set_aside_not_awaiting_review() {
+    // map-builder defers a dependency only when every route along it was
+    // set aside, so the page shows it as the routes are shown.
+    let mut map = mixed_map();
+    let id = DependencyId {
+        from: ModuleId("new".into()),
+        to: ModuleId("core".into()),
+    };
+    map.dependencies.get_mut(&id).unwrap().description = Review::Deferred {
+        reason: "Declared dependency only.".into(),
+    };
+    let view = view(&map);
+    let edge = view
+        .edges
+        .iter()
+        .find(|e| e.from == "new" && e.to == "core")
+        .unwrap();
+    assert_eq!(edge.review.status, "set_aside");
+    assert_eq!(
+        edge.review.reason.as_deref(),
+        Some("Declared dependency only.")
+    );
+}

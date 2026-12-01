@@ -711,6 +711,21 @@ fn an_injection_judged_on_its_route_alone_gives_each_step_s_dependency_its_role(
         role("app", "port"),
         (UseRole::FullInjection, cite("route:inject"))
     );
+    // Each names the route and the role it takes, not the route's reason,
+    // which is about the whole route.
+    let reason = |from: &str, to: &str| match &map.dependencies[&dependency(from, to)].description {
+        Review::Judged { reason, .. } => reason.clone(),
+        other => panic!("{from} -> {to} is not judged: {other:?}"),
+    };
+    assert_eq!(
+        reason("app", "store"),
+        "Takes the role wires from judged route inject, which travels along this dependency."
+    );
+    assert_eq!(
+        reason("app", "port"),
+        "Takes the role full injection from judged route inject, \
+         which travels along this dependency."
+    );
     assert_eq!(map.problems(), vec![]);
 }
 
@@ -1011,6 +1026,8 @@ fn set_aside_routes_keep_their_reasons_and_relationships_take_precedence() {
         }
     }
     // Setting routes aside gives no judgments to their hops or dependencies.
+    // A dependency whose only routes were set aside is set aside with their
+    // reasons; one with no route stays unreviewed.
     evaluation.relationships.clear();
     let built = build_map(&graph, &evaluation).unwrap();
     assert!(
@@ -1020,13 +1037,13 @@ fn set_aside_routes_keep_their_reasons_and_relationships_take_precedence() {
             .values()
             .all(|r| r.hops.iter().all(|h| h.role.is_none()))
     );
-    assert!(
-        built
-            .map
-            .dependencies
-            .values()
-            .all(|d| d.description == Review::Unreviewed)
-    );
+    let review = |from: &str, to: &str| &built.map.dependencies[&dependency(from, to)].description;
+    let routine = Review::Deferred {
+        reason: "Routine inject".into(),
+    };
+    assert_eq!(review("app", "store"), &routine);
+    assert_eq!(review("app", "port"), &routine);
+    assert_eq!(review("store", "port"), &Review::Unreviewed);
 }
 
 #[test]

@@ -7,7 +7,10 @@ use crate::points::{item_of, module_of};
 use crate::reviews::Reviews;
 use crate::route_roles;
 use project_graph::{Endpoint, Fact, FactKind, GraphRef, ModuleId, ProjectGraph};
-use project_map::{CitationId, DependencyId, HopLink, MapDependency, MapRoute, RouteId, Status};
+use project_map::{
+    CitationId, DependencyId, HopLink, MapDependency, MapRoute, Review, RouteDescription, RouteId,
+    Status,
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) struct Dependencies {
@@ -80,17 +83,25 @@ impl Dependencies {
 
     /// The map's dependencies, each reviewed by the relationships that apply
     /// to it and given the roles of the judged routes along it (see
-    /// [`route_roles`]).
+    /// [`route_roles`]). A dependency still without a review, whose routes
+    /// were all set aside, is set aside with their reasons.
     pub(crate) fn into_map(
         self,
         routes: &BTreeMap<RouteId, MapRoute>,
         reviews: &Reviews,
     ) -> BTreeMap<DependencyId, MapDependency> {
         let mut single: BTreeMap<DependencyId, Vec<CitationId>> = BTreeMap::new();
+        let mut along: BTreeMap<DependencyId, Vec<&Review<RouteDescription>>> = BTreeMap::new();
         for (id, route) in routes {
             let travelled: BTreeSet<DependencyId> = (0..route.hops.len())
                 .filter_map(|hop| route.hop_dependency(hop))
                 .collect();
+            for dependency in &travelled {
+                along
+                    .entry(dependency.clone())
+                    .or_default()
+                    .push(&route.description);
+            }
             if let [only] = Vec::from_iter(travelled).as_slice() {
                 single
                     .entry(only.clone())
@@ -103,9 +114,12 @@ impl Dependencies {
             .into_iter()
             .map(|(id, evidence)| {
                 let routes = single.remove(&id).unwrap_or_default();
-                let description = route_roles::with_steps(
-                    reviews.for_dependency(&evidence, &routes),
-                    &steps.remove(&id).unwrap_or_default(),
+                let description = set_aside(
+                    route_roles::with_steps(
+                        reviews.for_dependency(&evidence, &routes),
+                        &steps.remove(&id).unwrap_or_default(),
+                    ),
+                    &along.remove(&id).unwrap_or_default(),
                 );
                 let dependency = MapDependency {
                     status: Status::Observed,
@@ -122,6 +136,30 @@ impl Dependencies {
         if !evidence.contains(&citation) {
             evidence.push(citation);
         }
+    }
+}
+
+/// `review`, or for an unreviewed dependency whose routes `along` it were all
+/// set aside, a deferral with their distinct reasons. A dependency with no
+/// route, or with any route not set aside, keeps its review.
+fn set_aside(
+    review: Review<RouteDescription>,
+    along: &[&Review<RouteDescription>],
+) -> Review<RouteDescription> {
+    if review != Review::Unreviewed || along.is_empty() {
+        return review;
+    }
+    let mut reasons: Vec<&str> = vec![];
+    for route in along {
+        let Review::Deferred { reason } = route else {
+            return review;
+        };
+        if !reasons.contains(&reason.as_str()) {
+            reasons.push(reason);
+        }
+    }
+    Review::Deferred {
+        reason: reasons.join("\n"),
     }
 }
 
@@ -201,3 +239,6 @@ fn dependency(from: &ModuleId, to: &ModuleId) -> DependencyId {
         to: project_map::ModuleId(to.0.clone()),
     }
 }
+
+#[cfg(test)]
+mod tests;

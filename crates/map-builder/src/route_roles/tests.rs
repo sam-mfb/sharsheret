@@ -1,5 +1,7 @@
 use super::*;
-use project_map::{HopSupport, MapHop, MapRouteEnd, ModuleId, ProjectPoint, RoutePoint, Status};
+use project_map::{
+    CitationId, HopSupport, MapHop, MapRouteEnd, ModuleId, ProjectPoint, RoutePoint, Status,
+};
 
 fn cite(key: &str) -> CitationId {
     CitationId(key.into())
@@ -83,7 +85,7 @@ fn a_route_judged_full_injection_gives_each_step_its_role() {
     );
     assert_eq!(
         steps[&dependency("server", "mcp")][0].route,
-        cite("route:r")
+        RouteId("r".into())
     );
 }
 
@@ -129,11 +131,10 @@ fn supplied_input_marks_only_the_steps_that_pass_a_value_on() {
     );
 }
 
-fn step(role: UseRole, route: &str, reason: &str) -> Step {
+fn step(role: UseRole, route: &str) -> Step {
     Step {
         role,
-        route: cite(route),
-        reason: reason.into(),
+        route: RouteId(route.into()),
     }
 }
 
@@ -142,8 +143,9 @@ fn an_unreviewed_dependency_is_judged_by_its_steps() {
     let review = with_steps(
         Review::Unreviewed,
         &[
-            step(UseRole::FullInjection, "route:a", "Passed on."),
-            step(UseRole::FullInjection, "route:b", "Passed on too."),
+            step(UseRole::FullInjection, "a"),
+            step(UseRole::FullInjection, "b"),
+            step(UseRole::FullInjection, "c"),
         ],
     );
     assert_eq!(
@@ -153,9 +155,11 @@ fn an_unreviewed_dependency_is_judged_by_its_steps() {
                 role: UseRole::FullInjection,
                 other_roles: vec![],
             },
-            reason: "Passed on.\nPassed on too.".into(),
+            reason: "Takes the role full injection from judged routes a, b and c, \
+                     which travel along this dependency."
+                .into(),
             primary: cite("route:a"),
-            supporting: vec![cite("route:b")],
+            supporting: vec![cite("route:b"), cite("route:c")],
         }
     );
 }
@@ -172,7 +176,7 @@ fn a_judged_dependency_keeps_its_role_and_gains_the_missing_ones() {
             primary: cite("fact:use"),
             supporting: vec![],
         },
-        &[step(UseRole::FullInjection, "route:a", "Passed on.")],
+        &[step(UseRole::FullInjection, "a")],
     );
     assert_eq!(
         review,
@@ -181,10 +185,61 @@ fn a_judged_dependency_keeps_its_role_and_gains_the_missing_ones() {
                 role: UseRole::DirectUse,
                 other_roles: vec![UseRole::FullInjection],
             },
-            reason: "Uses it.\nPassed on.".into(),
+            reason: "Uses it.\nTakes the role full injection from judged route a, \
+                     which travels along this dependency."
+                .into(),
             primary: cite("fact:use"),
             supporting: vec![cite("route:a")],
         }
+    );
+}
+
+#[test]
+fn the_reason_names_each_role_s_routes_and_copies_nothing_the_evaluator_wrote_about_the_route() {
+    // The route's reason is about the whole route; a dependency it only
+    // passes through gets a sentence of its own for each role instead.
+    let mut routes = injection_route(Review::Judged {
+        judgment: RouteDescription {
+            role: UseRole::FullInjection,
+            other_roles: vec![UseRole::Other("injected-by-program".into())],
+        },
+        reason: "server hands the rules to mcp unchanged.".into(),
+        primary: cite("route:r"),
+        supporting: vec![],
+    });
+    let route = routes.values().next().unwrap().clone();
+    routes.insert(RouteId("wiring".into()), route);
+    let steps = steps(&routes);
+    let review = with_steps(Review::Unreviewed, &steps[&dependency("program", "server")]);
+    let Review::Judged {
+        judgment, reason, ..
+    } = review
+    else {
+        panic!("not judged: {review:?}");
+    };
+    assert_eq!(judgment.role, UseRole::FullInjection);
+    assert_eq!(judgment.other_roles, vec![]);
+    assert_eq!(
+        reason,
+        "Takes the role full injection from judged routes r and wiring, \
+         which travel along this dependency."
+    );
+    // A dependency with steps of two roles has a sentence for each.
+    let review = with_steps(
+        Review::Unreviewed,
+        &[
+            step(UseRole::Wires, "a"),
+            step(UseRole::FullInjection, "b"),
+            step(UseRole::Wires, "a"),
+        ],
+    );
+    let Review::Judged { reason, .. } = review else {
+        panic!("not judged: {review:?}");
+    };
+    assert_eq!(
+        reason,
+        "Takes the role wires from judged route a, which travels along this dependency.\n\
+         Takes the role full injection from judged route b, which travels along this dependency."
     );
 }
 

@@ -16,15 +16,18 @@
 //!
 //! A set-aside route becomes `Review::Deferred` with its reason. If a
 //! relationship also cites it, the relationship wins. Setting aside a route
-//! does not review its hops or dependencies. A set-aside route ID absent from
-//! the graph is reported in `MapBuild::problems`.
+//! does not review its hops. A dependency that nothing else reviews, whose
+//! routes were all set aside, is deferred too, with their reasons. A set-aside
+//! route ID absent from the graph is reported in `MapBuild::problems`.
 //!
 //! A dependency's roles also include the roles of the judged routes that
 //! travel along it, when they say an implementation or value moves along it:
 //! wires for the step where a module takes an implementation from its
 //! implementer, and full injection, adapted injection or supplies input for a
 //! step where a module passes it on. So every injection step of a judged
-//! route has an arrow of its own on the map.
+//! route has an arrow of its own on the map. The dependency's reason names
+//! the routes and the role it takes from them; it does not copy the routes'
+//! reasons, which the evaluator wrote about the whole route.
 //!
 //! When several relationships apply to one subject, the first in the
 //! evaluation's order gives the role and the rest give other roles.
