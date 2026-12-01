@@ -618,6 +618,17 @@ fn relationship_kinds_says_to_mark_the_adapting_hop_with_an_example() {
     assert!(RELATIONSHIP_KINDS.contains("`mcp -> identity` is `adapted-injection`"));
 }
 
+#[test]
+fn relationship_kinds_explains_user_vs_matchmaker_and_program_side_wire_then_adapt() {
+    assert!(RELATIONSHIP_KINDS.contains("concrete types without a trait too"));
+    assert!(RELATIONSHIP_KINDS.contains("matchmaker"));
+    assert!(RELATIONSHIP_KINDS.contains("record both relationships"));
+    assert!(RELATIONSHIP_KINDS.contains("ClaudeCommand"));
+    assert!(RELATIONSHIP_KINDS.contains("`claude -> app` is `wires`"));
+    assert!(RELATIONSHIP_KINDS.contains("`app -> runner` is `adapted-injection`"));
+    assert!(RELATIONSHIP_KINDS.contains("the fact of the hop from `app` into `runner`"));
+}
+
 fn self_constructed_workbook() -> Workbook {
     use project_graph::{
         BuildUnit, Dispatch, Endpoint, Fact, FactId, FactKind, Hop, Item, ItemId, ItemKind, Module,
