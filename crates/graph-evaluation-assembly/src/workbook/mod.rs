@@ -91,11 +91,18 @@ pub struct RefInfo {
     /// rather than pulled by the receiver.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub self_constructed: Option<SelfConstructed>,
-    /// For a route: the fact handles of each hop that moves the value from
-    /// one project module into another, one hop after another. The check
-    /// looks among them for the hop an adapted injection marks.
+    /// For a route: the fact handles of each hop that hands the value from
+    /// one project module into another (skipping steps into a method's
+    /// receiver `self`), one hop after another. The check looks among them
+    /// for the hop an adapted injection marks.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub step_facts: Vec<Vec<String>>,
+    /// Distinct `(from, to)` project module pairs crossed only by steps into
+    /// a method's receiver (`self`). Set for a route that crosses between
+    /// project modules only via `self` (with no real cross-module hand-off),
+    /// and for a cross-module value-move fact whose target is `self`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub receiver_only_steps: Vec<(String, String)>,
 }
 
 /// The first cross-module step of a route that starts at the implementer's own
@@ -397,6 +404,7 @@ fn refs(
                 summary: None,
                 self_constructed: None,
                 step_facts: vec![],
+                receiver_only_steps: vec![],
             },
         );
     }
@@ -405,6 +413,17 @@ fn refs(
         modules.extend(unit_module(graph, &fact.unit));
         modules.extend(endpoint_module(graph, &fact.subject));
         modules.extend(endpoint_module(graph, &fact.object));
+        let receiver_only_steps = if !is_use_fact(&fact.kind) && is_receiver(&fact.object) {
+            match (
+                endpoint_module(graph, &fact.subject).filter(|m| graph.modules.contains_key(m)),
+                endpoint_module(graph, &fact.object).filter(|m| graph.modules.contains_key(m)),
+            ) {
+                (Some(from), Some(to)) if from != to => vec![(from.0, to.0)],
+                _ => vec![],
+            }
+        } else {
+            vec![]
+        };
         refs.insert(
             format!("fact:{}", id.0),
             RefInfo {
@@ -414,6 +433,7 @@ fn refs(
                 summary: None,
                 self_constructed: None,
                 step_facts: vec![],
+                receiver_only_steps,
             },
         );
     }
@@ -440,16 +460,28 @@ fn refs(
                 detail,
                 self_constructed: self_constructed(graph, uses, route),
                 step_facts: step_facts(graph, route),
+                receiver_only_steps: receiver_only_steps(graph, route),
             },
         );
     }
     refs
 }
 
+/// The place projection both graphers reserve for a method's receiver: the
+/// value the method is called on.
+const RECEIVER_PROJECTION: &str = "self";
+
+/// Whether `endpoint` is a method's receiver (`projection == "self"`).
+fn is_receiver(endpoint: &Endpoint) -> bool {
+    matches!(endpoint, Endpoint::Place { projection, .. } if projection == RECEIVER_PROJECTION)
+}
+
 /// If `route` starts in a project module, stays in that module on its first
 /// hop (constructing or coercing its own item), and its first cross-module
 /// step pushes the value into another project module rather than the receiver
 /// pulling it from the implementer, returns the details of that step.
+/// Steps into a method's receiver (`self`) are calls on the value, not
+/// hand-offs, so they are skipped here.
 fn self_constructed(
     graph: &ProjectGraph,
     uses: &BTreeMap<String, BTreeMap<String, String>>,
@@ -469,6 +501,11 @@ fn self_constructed(
         if let (Some(from), Some(to_mod)) = (&sender, &to)
             && from != to_mod
         {
+            if is_receiver(&hop.to) {
+                first_cross.as_ref()?;
+                sender = to;
+                continue;
+            }
             if let Some((receiver, first_step_facts)) = first_cross {
                 return Some(SelfConstructed {
                     origin: origin.0,
@@ -544,16 +581,17 @@ fn route_groups(graph: &ProjectGraph) -> BTreeMap<Vec<ModuleId>, Vec<RouteId>> {
     groups
 }
 
-/// Project modules along a route's endpoints, in order, without repeats in a row.
-/// The facts of each hop of `route` that moves the value from one project
-/// module into another.
+/// The facts of each hop of `route` that hands the value from one project
+/// module into another, skipping steps into a method's receiver (`self`).
 fn step_facts(graph: &ProjectGraph, route: &project_graph::Route) -> Vec<Vec<String>> {
     let mut steps = vec![];
-    let mut sender = endpoint_module(graph, &route.origin);
+    let mut sender =
+        endpoint_module(graph, &route.origin).filter(|m| graph.modules.contains_key(m));
     for hop in &route.hops {
-        let receiver = endpoint_module(graph, &hop.to);
+        let receiver = endpoint_module(graph, &hop.to).filter(|m| graph.modules.contains_key(m));
         if let (Some(from), Some(to)) = (&sender, &receiver)
             && from != to
+            && !is_receiver(&hop.to)
         {
             steps.push(
                 hop.facts
@@ -567,6 +605,36 @@ fn step_facts(graph: &ProjectGraph, route: &project_graph::Route) -> Vec<Vec<Str
     steps
 }
 
+/// For a route whose cross-module steps between project modules all land on a
+/// method's receiver (`self`), returns the distinct `(from, to)` module pairs
+/// those steps cross, in hop order. Returns empty if the route has any real
+/// cross-module hand-off or never crosses between project modules.
+fn receiver_only_steps(
+    graph: &ProjectGraph,
+    route: &project_graph::Route,
+) -> Vec<(String, String)> {
+    let mut sender =
+        endpoint_module(graph, &route.origin).filter(|m| graph.modules.contains_key(m));
+    let mut receiver_steps = vec![];
+    for hop in &route.hops {
+        let receiver = endpoint_module(graph, &hop.to).filter(|m| graph.modules.contains_key(m));
+        if let (Some(from), Some(to)) = (&sender, &receiver)
+            && from != to
+        {
+            if !is_receiver(&hop.to) {
+                return vec![];
+            }
+            let pair = (from.0.clone(), to.0.clone());
+            if !receiver_steps.contains(&pair) {
+                receiver_steps.push(pair);
+            }
+        }
+        sender = receiver;
+    }
+    receiver_steps
+}
+
+/// Project modules along a route's endpoints, in order, without repeats in a row.
 fn route_modules(graph: &ProjectGraph, id: &RouteId) -> Vec<ModuleId> {
     let route = &graph.routes[id];
     let mut along: Vec<ModuleId> = Vec::new();

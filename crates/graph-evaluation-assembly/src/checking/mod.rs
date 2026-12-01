@@ -8,8 +8,10 @@
 //! cites no route, a kind its evidence does not show, a `full-injection` on
 //! a route starting at the implementer's own construction without a `wires`
 //! judgment on its first step, an `adapted-injection` on a route none of
-//! whose hops is marked as the adapting one, a relationship using an
-//! `other:` role, a
+//! whose hops is marked as the adapting one, a moving role (`wires`,
+//! `full-injection`, `adapted-injection`, or `supplies-input`) on a route
+//! or fact that crosses between modules only into a method's receiver
+//! (`self`), a relationship using an `other:` role, a
 //! module that uses a module in a cluster listed above its own, or a
 //! recorded cluster list that a fixed list replaces.
 //!
@@ -80,6 +82,11 @@ pub enum Rule {
     /// relationship cites a fact of any of its hops between modules, so the
     /// map cannot tell which step adapts the value.
     AdaptingHopMissing,
+    /// A moving role (`wires`, `full-injection`, `adapted-injection`, or
+    /// `supplies-input`) cites a route or fact that crosses between modules
+    /// only into a method's receiver (`self`), which is use rather than a
+    /// hand-off.
+    MovingRoleOnMethodReceiver,
     /// One or more relationships use an `other:<name>` role.
     OtherRelationshipKind,
     /// A module uses a module whose cluster is listed above its own.
@@ -379,7 +386,11 @@ pub const RELATIONSHIP_KINDS: &str = concat!(
     "\n",
     "   Wiring a concrete type is often the first half of an adapted injection. A program wires in an implementation that does not fit a consumer's type or contract, adapts it in a program-side adapter, and injects the adapted value into the consumer. Unlike a standalone implementation such as `FakeStore`, the adapter wraps an implementation wired from another module, so handing the adapter to the consumer is `adapted-injection` (with its adapting hop marked), not `wires`. When the tracer starts a separate route at the adapter, judge the incoming route `wires` and the adapter's route `adapted-injection`, citing the adapting hop's fact. When one route runs straight through, judge that route `adapted-injection` and cite the adapting hop's fact.\n",
     "\n",
-    "   Example: `claude` defines concrete `Claude` (no trait). `app` wires `Claude` in, wraps it in its own `ClaudeCommand` to fit a library `runner`'s command type, and passes `ClaudeCommand` to `runner`. Record `wires` on `claude -> app` (and `direct-use` too if `app` also uses `Claude` itself). For `ClaudeCommand`'s route into `runner` (`app -> app -> runner`), judge it `adapted-injection`, not `wires`, citing the route and the fact of the hop from `app` into `runner`. On the map, `claude -> app` is `wires` and `app -> runner` is `adapted-injection` (and any later unchanged pass-on from `runner` is `full-injection`). If one route runs straight through (`claude -> app -> runner`), judge it `adapted-injection` citing the route and the `app -> runner` hop fact: `claude -> app` takes `wires` and `app -> runner` takes `adapted-injection`."
+    "   Example: `claude` defines concrete `Claude` (no trait). `app` wires `Claude` in, wraps it in its own `ClaudeCommand` to fit a library `runner`'s command type, and passes `ClaudeCommand` to `runner`. Record `wires` on `claude -> app` (and `direct-use` too if `app` also uses `Claude` itself). For `ClaudeCommand`'s route into `runner` (`app -> app -> runner`), judge it `adapted-injection`, not `wires`, citing the route and the fact of the hop from `app` into `runner`. On the map, `claude -> app` is `wires` and `app -> runner` is `adapted-injection` (and any later unchanged pass-on from `runner` is `full-injection`). If one route runs straight through (`claude -> app -> runner`), judge it `adapted-injection` citing the route and the `app -> runner` hop fact: `claude -> app` takes `wires` and `app -> runner` takes `adapted-injection`.\n",
+    "\n",
+    "   Calling a method on a value, including a contract's provided methods or an extension trait's methods, is use, not a hand-off. In a route, such a step lands on `self` (shown as `self in item:...`), not on an argument. A route that ends by calling a method on the value ends at its last real hand-off: the map gives the `self` step no moving role. If a route crosses between modules only through steps into `self`, it carries no hand-off at all; judge it `direct-use` or set it aside, not `wires`, an injection or `supplies-input` (the checks warn if you do).\n",
+    "\n",
+    "   Example: `db-sqlite` implements `db`'s contract. On a route `db-sqlite -> app -> rules -> self in db::BackendExt::read`, `rules` calls the extension-trait method on the store it holds. The last real hand-off is `app -> rules`, so judge the route `full-injection` for `db-sqlite -> app` (`wires`) and `app -> rules` (`full-injection`), not injection into `db`. On a route `db-sqlite -> db-sqlite -> self in db::BackendConnection::connection` (or `self in db::Evolve::migrate`), `db-sqlite` calls `db`'s provided method on its own value with no hand-off to `db`: judge it `direct-use` or set it aside, not `wires`."
 );
 
 pub fn relationship_kind(text: &str) -> Option<RelationshipKind> {
@@ -623,6 +634,9 @@ fn check_relationship(
             "implements is claimed but no cited evidence holds an implements fact".into(),
         );
     }
+    if kind.as_ref().is_some_and(is_moving_kind) {
+        check_receiver_only_steps(&subject, &relationship.kind, &resolved, review);
+    }
     if kind == Some(RelationshipKind::AdaptedInjection) {
         check_adapting_hop(&subject, &resolved, marked, review);
     }
@@ -662,6 +676,50 @@ fn check_relationship(
                 }
             }
         }
+    }
+}
+
+/// Whether in this role an implementation or value moves from one module to
+/// another.
+fn is_moving_kind(kind: &RelationshipKind) -> bool {
+    matches!(
+        kind,
+        RelationshipKind::Wires
+            | RelationshipKind::FullInjection
+            | RelationshipKind::AdaptedInjection
+            | RelationshipKind::SuppliesInput
+    )
+}
+
+/// Warns when a moving relationship cites a route or fact that crosses between
+/// project modules only into a method's receiver (`self`), which is use rather
+/// than a hand-off.
+fn check_receiver_only_steps(
+    subject: &Subject,
+    kind_text: &str,
+    resolved: &[(&String, &RefInfo)],
+    review: &mut Review,
+) {
+    for (cited, info) in resolved {
+        if info.receiver_only_steps.is_empty() {
+            continue;
+        }
+        let steps = info
+            .receiver_only_steps
+            .iter()
+            .map(|(from, to)| format!("{from} -> {to}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let message = if cited.starts_with("route:") {
+            format!(
+                "{cited} crosses between modules ({steps}) only by calling a method on the value (`self`), which is use, not a hand-off; judge it direct-use or set it aside rather than {kind_text}"
+            )
+        } else {
+            format!(
+                "{cited} moves a value into a method's receiver (`self`, {steps}), which is use, not a hand-off; do not cite it for {kind_text}"
+            )
+        };
+        review.warning(subject.clone(), Rule::MovingRoleOnMethodReceiver, message);
     }
 }
 

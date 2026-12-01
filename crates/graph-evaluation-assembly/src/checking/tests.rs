@@ -629,6 +629,16 @@ fn relationship_kinds_explains_user_vs_matchmaker_and_program_side_wire_then_ada
     assert!(RELATIONSHIP_KINDS.contains("the fact of the hop from `app` into `runner`"));
 }
 
+#[test]
+fn relationship_kinds_explains_method_calls_on_value_with_examples() {
+    assert!(RELATIONSHIP_KINDS.contains("Calling a method on a value"));
+    assert!(RELATIONSHIP_KINDS.contains("provided methods or an extension trait's methods"));
+    assert!(RELATIONSHIP_KINDS.contains("ends at its last real hand-off"));
+    assert!(RELATIONSHIP_KINDS.contains("BackendExt::read"));
+    assert!(RELATIONSHIP_KINDS.contains("BackendConnection::connection"));
+    assert!(RELATIONSHIP_KINDS.contains("Evolve::migrate"));
+}
+
 fn self_constructed_workbook() -> Workbook {
     use project_graph::{
         BuildUnit, Dispatch, Endpoint, Fact, FactId, FactKind, Hop, Item, ItemId, ItemKind, Module,
@@ -946,4 +956,410 @@ fn an_adapting_mark_on_a_hop_an_earlier_relationship_already_takes_still_warns()
         "{:?}",
         assembled.warnings
     );
+}
+
+fn receiver_steps_workbook() -> Workbook {
+    use project_graph::{
+        BuildUnit, Dispatch, Endpoint, Fact, FactId, FactKind, Hop, Item, ItemId, ItemKind, Module,
+        Route, RouteEnd, RouteId, Support, UnitId, Visibility,
+    };
+    let mut graph = testing::graph();
+    for name in ["db", "db-sqlite", "rules", "helper"] {
+        graph.modules.insert(
+            ModuleId(name.into()),
+            Module {
+                name: name.into(),
+                root: format!("crates/{name}"),
+            },
+        );
+        graph.units.insert(
+            UnitId(format!("{name}/lib")),
+            BuildUnit {
+                module: ModuleId(name.into()),
+                target: "lib".into(),
+                settings: BTreeMap::new(),
+            },
+        );
+    }
+    for (id, module, name, kind) in [
+        ("db::BackendExt::read", "db", "read", ItemKind::Method),
+        (
+            "db::BackendConnection::connection",
+            "db",
+            "connection",
+            ItemKind::Method,
+        ),
+        ("db::Evolve::migrate", "db", "migrate", ItemKind::Method),
+        (
+            "db_sqlite::SqliteStore",
+            "db-sqlite",
+            "SqliteStore",
+            ItemKind::Type,
+        ),
+        ("db_sqlite::open", "db-sqlite", "open", ItemKind::Function),
+        ("rules::Engine::new", "rules", "new", ItemKind::Method),
+        (
+            "helper::review_self",
+            "helper",
+            "reviewSelf",
+            ItemKind::Function,
+        ),
+        ("helper::accept", "helper", "accept", ItemKind::Function),
+    ] {
+        graph.items.insert(
+            ItemId(id.into()),
+            Item {
+                module: ModuleId(module.into()),
+                name: name.into(),
+                kind,
+                visibility: Visibility::Exported,
+                signature: None,
+                declaration: None,
+            },
+        );
+    }
+    let it = |id: &str| Endpoint::Item(ItemId(id.into()));
+    let place = |owner: &str, projection: &str| Endpoint::Place {
+        owner: ItemId(owner.into()),
+        projection: projection.into(),
+    };
+    for (id, unit, subject, kind, object) in [
+        (
+            "f-app-uses-sqlite",
+            "app",
+            it("app::main"),
+            FactKind::Call(Dispatch::Direct),
+            it("db_sqlite::open"),
+        ),
+        (
+            "f-app-uses-rules",
+            "app",
+            it("app::main"),
+            FactKind::Call(Dispatch::Direct),
+            it("rules::Engine::new"),
+        ),
+        (
+            "f-app-uses-helper",
+            "app",
+            it("app::main"),
+            FactKind::Call(Dispatch::Direct),
+            it("helper::review_self"),
+        ),
+        (
+            "f-rules-uses-db",
+            "rules",
+            it("rules::Engine::new"),
+            FactKind::Call(Dispatch::Direct),
+            it("db::BackendExt::read"),
+        ),
+        (
+            "f-sqlite-uses-db",
+            "db-sqlite",
+            it("db_sqlite::open"),
+            FactKind::Call(Dispatch::Direct),
+            it("db::BackendConnection::connection"),
+        ),
+        (
+            "f-sqlite-build",
+            "db-sqlite",
+            it("db_sqlite::SqliteStore"),
+            FactKind::Construct,
+            place("db_sqlite::open", "_1"),
+        ),
+        (
+            "f-sqlite-call-conn",
+            "db-sqlite",
+            place("db_sqlite::open", "_1"),
+            FactKind::Pass,
+            place("db::BackendConnection::connection", "self"),
+        ),
+        (
+            "f-sqlite-call-migrate",
+            "db-sqlite",
+            place("db_sqlite::open", "_1"),
+            FactKind::Pass,
+            place("db::Evolve::migrate", "self"),
+        ),
+        (
+            "f-sqlite-return",
+            "app",
+            place("db_sqlite::open", "_1"),
+            FactKind::Return,
+            place("app::main", "_1"),
+        ),
+        (
+            "f-app-pass-rules",
+            "app",
+            place("app::main", "_1"),
+            FactKind::Pass,
+            place("rules::Engine::new", "argument 1"),
+        ),
+        (
+            "f-rules-call-read",
+            "rules",
+            place("rules::Engine::new", "argument 1"),
+            FactKind::Pass,
+            place("db::BackendExt::read", "self"),
+        ),
+        (
+            "f-app-pass-self-named",
+            "app",
+            place("app::main", "_1"),
+            FactKind::Pass,
+            place("helper::review_self", "self (named)"),
+        ),
+        (
+            "f-app-pass-arg0",
+            "app",
+            place("app::main", "_1"),
+            FactKind::Pass,
+            place("helper::accept", "argument 0"),
+        ),
+        (
+            "f-sqlite-push-rules",
+            "db-sqlite",
+            place("db_sqlite::open", "_1"),
+            FactKind::Pass,
+            place("rules::Engine::new", "argument 1"),
+        ),
+    ] {
+        graph.facts.insert(
+            FactId(id.into()),
+            Fact {
+                unit: UnitId(format!("{unit}/lib")),
+                subject,
+                kind,
+                object,
+                site: None,
+            },
+        );
+    }
+    let mk_route = |origin, hops: Vec<(Endpoint, &str)>| Route {
+        use_sites: vec![],
+        origin,
+        hops: hops
+            .into_iter()
+            .map(|(to, fact)| Hop {
+                to,
+                facts: vec![FactId(fact.into())],
+                support: Support::Established,
+            })
+            .collect(),
+        end: RouteEnd::ReachedUse,
+    };
+    // db-sqlite calls db's provided method on its own value: receiver-only.
+    graph.routes.insert(
+        RouteId("r-provided".into()),
+        mk_route(
+            it("db_sqlite::SqliteStore"),
+            vec![
+                (place("db_sqlite::open", "_1"), "f-sqlite-build"),
+                (
+                    place("db::BackendConnection::connection", "self"),
+                    "f-sqlite-call-conn",
+                ),
+            ],
+        ),
+    );
+    // db-sqlite -> app -> rules -> db::BackendExt::read.self: real hand-offs
+    // followed by a trailing method call on the value.
+    graph.routes.insert(
+        RouteId("r-ext-end".into()),
+        mk_route(
+            it("db_sqlite::SqliteStore"),
+            vec![
+                (place("db_sqlite::open", "_1"), "f-sqlite-build"),
+                (place("app::main", "_1"), "f-sqlite-return"),
+                (
+                    place("rules::Engine::new", "argument 1"),
+                    "f-app-pass-rules",
+                ),
+                (place("db::BackendExt::read", "self"), "f-rules-call-read"),
+            ],
+        ),
+    );
+    // TypeScript parameter written `self` in source is projected `self (named)`:
+    // a real hand-off, not a method receiver.
+    graph.routes.insert(
+        RouteId("r-self-named".into()),
+        mk_route(
+            it("db_sqlite::SqliteStore"),
+            vec![
+                (place("app::main", "_1"), "f-sqlite-return"),
+                (
+                    place("helper::review_self", "self (named)"),
+                    "f-app-pass-self-named",
+                ),
+            ],
+        ),
+    );
+    // Associated/free function `argument 0`: a real hand-off, not `self`.
+    graph.routes.insert(
+        RouteId("r-arg0".into()),
+        mk_route(
+            it("db_sqlite::SqliteStore"),
+            vec![
+                (place("app::main", "_1"), "f-sqlite-return"),
+                (place("helper::accept", "argument 0"), "f-app-pass-arg0"),
+            ],
+        ),
+    );
+    // Self-constructed value pushed to rules (one real hand-off), then rules
+    // calls db's extension method on it: passes_on stays false.
+    graph.routes.insert(
+        RouteId("r-self-push-then-call".into()),
+        mk_route(
+            it("db_sqlite::SqliteStore"),
+            vec![
+                (place("db_sqlite::open", "_1"), "f-sqlite-build"),
+                (
+                    place("rules::Engine::new", "argument 1"),
+                    "f-sqlite-push-rules",
+                ),
+                (place("db::BackendExt::read", "self"), "f-rules-call-read"),
+            ],
+        ),
+    );
+    present(
+        &graph,
+        &Presentation {
+            page_size: 10,
+            source: &ByteOffsets,
+            command: None,
+            clusters: &ClusterPlan::proposed(),
+        },
+    )
+}
+
+#[test]
+fn moving_roles_on_receiver_only_routes_and_facts_warn_without_refusing() {
+    let workbook = receiver_steps_workbook();
+
+    // Every moving role warns on a route that crosses modules only via `self`,
+    // without bogus FullInjectionFromImplementer or AdaptingHopMissing warnings.
+    for kind in [
+        "wires",
+        "full-injection",
+        "adapted-injection",
+        "supplies-input",
+    ] {
+        let mut answers = Answers::new();
+        piece(&mut answers, "routes/db+db-sqlite")
+            .relationships
+            .insert(
+                "routes/db+db-sqlite#1".into(),
+                relationship(kind, &["route:r-provided"]),
+            );
+        let assembled = assemble(&workbook, &answers).expect("warning does not refuse");
+        assert_eq!(
+            rules(&assembled.warnings),
+            [Rule::MovingRoleOnMethodReceiver],
+            "kind {kind}: {:?}",
+            assembled.warnings
+        );
+        assert!(assembled.warnings[0].message.contains("db-sqlite -> db"));
+        assert!(assembled.warnings[0].message.contains("self"));
+    }
+
+    // `direct-use` on the same receiver-only route is clean.
+    let mut answers = Answers::new();
+    piece(&mut answers, "routes/db+db-sqlite")
+        .relationships
+        .insert(
+            "routes/db+db-sqlite#1".into(),
+            relationship("direct-use", &["route:r-provided"]),
+        );
+    assert!(assemble(&workbook, &answers).unwrap().warnings.is_empty());
+
+    // A multi-hop route ending on `self` has real hand-offs before it, so
+    // judging it `full-injection` is clean.
+    let mut answers = Answers::new();
+    piece(&mut answers, "routes/db+db-sqlite")
+        .relationships
+        .insert(
+            "routes/db+db-sqlite#1".into(),
+            relationship("full-injection", &["route:r-ext-end"]),
+        );
+    assert!(assemble(&workbook, &answers).unwrap().warnings.is_empty());
+
+    // Citing the trailing `.self` fact itself in a moving role warns (and for
+    // adapted-injection does not satisfy the adapting-hop mark either).
+    let mut answers = Answers::new();
+    piece(&mut answers, "routes/db+db-sqlite")
+        .relationships
+        .insert(
+            "routes/db+db-sqlite#1".into(),
+            relationship(
+                "adapted-injection",
+                &["route:r-ext-end", "fact:f-rules-call-read"],
+            ),
+        );
+    let assembled = assemble(&workbook, &answers).unwrap();
+    assert_eq!(
+        rules(&assembled.warnings),
+        [Rule::MovingRoleOnMethodReceiver, Rule::AdaptingHopMissing],
+        "{:?}",
+        assembled.warnings
+    );
+
+    // Marking a real hand-off hop of the same route as adapting is clean.
+    let mut answers = Answers::new();
+    piece(&mut answers, "routes/db+db-sqlite")
+        .relationships
+        .insert(
+            "routes/db+db-sqlite#1".into(),
+            relationship(
+                "adapted-injection",
+                &["route:r-ext-end", "fact:f-app-pass-rules"],
+            ),
+        );
+    assert!(assemble(&workbook, &answers).unwrap().warnings.is_empty());
+
+    // TypeScript `self (named)` and Rust `argument 0` are real hand-offs, not
+    // method receivers.
+    for route in ["route:r-self-named", "route:r-arg0"] {
+        let mut answers = Answers::new();
+        piece(&mut answers, "routes/db-sqlite+helper")
+            .relationships
+            .insert(
+                "routes/db-sqlite+helper#1".into(),
+                relationship("full-injection", &[route]),
+            );
+        assert!(
+            assemble(&workbook, &answers).unwrap().warnings.is_empty(),
+            "{route}"
+        );
+    }
+
+    // A self-constructed route with one real hand-off followed by a `.self`
+    // call has passes_on = false: full-injection warns that the first handoff
+    // is wires, and wires is clean.
+    let mut answers = Answers::new();
+    piece(&mut answers, "routes/db+db-sqlite")
+        .relationships
+        .insert(
+            "routes/db+db-sqlite#1".into(),
+            relationship("full-injection", &["route:r-self-push-then-call"]),
+        );
+    let assembled = assemble(&workbook, &answers).unwrap();
+    assert_eq!(
+        rules(&assembled.warnings),
+        [Rule::FullInjectionFromImplementer],
+        "{:?}",
+        assembled.warnings
+    );
+    assert!(
+        assembled.warnings[0]
+            .message
+            .contains("hands it directly to rules")
+    );
+
+    let mut answers = Answers::new();
+    piece(&mut answers, "routes/db+db-sqlite")
+        .relationships
+        .insert(
+            "routes/db+db-sqlite#1".into(),
+            relationship("wires", &["route:r-self-push-then-call"]),
+        );
+    assert!(assemble(&workbook, &answers).unwrap().warnings.is_empty());
 }
