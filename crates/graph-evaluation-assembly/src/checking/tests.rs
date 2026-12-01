@@ -450,3 +450,160 @@ fn with_a_fixed_list_a_recorded_list_is_ignored_with_a_warning() {
         ["Program", "Storage"]
     );
 }
+
+#[test]
+fn other_roles_warn_with_distinct_names_counts_and_suggestions_without_refusing() {
+    let mut answers = complete();
+    piece(&mut answers, "routes/app+disk").relationships.insert(
+        "routes/app+disk#2".into(),
+        relationship("other:injected-through-program", &["route:r-wire"]),
+    );
+    piece(&mut answers, "routes/disk+store")
+        .relationships
+        .insert(
+            "routes/disk+store#2".into(),
+            relationship(
+                "other:injected-through-program",
+                &["route:r-impl", "route:r-wire"],
+            ),
+        );
+    piece(&mut answers, "routes/app").relationships.insert(
+        "routes/app#1".into(),
+        relationship("other:custom-bridge", &["route:r-write"]),
+    );
+    // Add two more relationships with the first other-role name to verify
+    // the "and N more" summary when more than 3 relationships share a name.
+    piece(&mut answers, "routes/app").relationships.insert(
+        "routes/app#2".into(),
+        relationship("other:injected-through-program", &["route:r-write"]),
+    );
+    piece(&mut answers, "routes/app").relationships.insert(
+        "routes/app#3".into(),
+        relationship("other:injected-through-program", &["route:r-write"]),
+    );
+
+    let assembled = assemble(&workbook(), &answers).unwrap();
+    assert_eq!(
+        rules(&assembled.warnings),
+        [Rule::OtherRelationshipKind, Rule::OtherRelationshipKind]
+    );
+    assert_eq!(
+        assembled.warnings[0].subject,
+        Subject::OtherRole("injected-through-program".into())
+    );
+    assert!(
+        assembled.warnings[0]
+            .message
+            .contains("other:injected-through-program is used in 4 relationships"),
+        "{}",
+        assembled.warnings[0].message
+    );
+    assert!(
+        assembled.warnings[0].message.contains("and 1 more"),
+        "{}",
+        assembled.warnings[0].message
+    );
+    assert!(
+        assembled.warnings[0].message.contains("citing 3 routes"),
+        "{}",
+        assembled.warnings[0].message
+    );
+    assert!(
+        assembled.warnings[0]
+            .message
+            .contains("wires followed by full-injection"),
+        "{}",
+        assembled.warnings[0].message
+    );
+
+    assert_eq!(
+        assembled.warnings[1].subject,
+        Subject::OtherRole("custom-bridge".into())
+    );
+    assert!(
+        assembled.warnings[1].message.contains(
+            "other:custom-bridge is used in 1 relationship (routes/app#1), citing 1 route"
+        ),
+        "{}",
+        assembled.warnings[1].message
+    );
+    assert!(
+        assembled.warnings[1]
+            .message
+            .contains("prefer a defined role (direct-use"),
+        "{}",
+        assembled.warnings[1].message
+    );
+
+    // Other(String) stays legal in the assembled evaluation.
+    assert!(
+        assembled
+            .evaluation
+            .relationships
+            .iter()
+            .any(|r| r.kind == RelationshipKind::Other("injected-through-program".into()))
+    );
+    assert!(
+        assembled
+            .evaluation
+            .relationships
+            .iter()
+            .any(|r| r.kind == RelationshipKind::Other("custom-bridge".into()))
+    );
+}
+
+#[test]
+fn other_role_suggestions_match_known_patterns_and_leave_unknown_ones_open() {
+    for name in [
+        "injected-through-program",
+        "implementation-received-through-program",
+        "runtime-implementation",
+        "injected-by-program",
+        "pass-through",
+    ] {
+        let suggestion = suggest_defined_role(name).expect(name);
+        assert!(
+            suggestion.contains("wires") && suggestion.contains("full-injection"),
+            "{name}: {suggestion}"
+        );
+    }
+    assert!(
+        suggest_defined_role("wraps-client")
+            .unwrap()
+            .contains("adapted-injection")
+    );
+    assert!(
+        suggest_defined_role("constructs-store")
+            .unwrap()
+            .contains("wires")
+    );
+    assert!(
+        suggest_defined_role("trait-implements")
+            .unwrap()
+            .contains("implements")
+    );
+    assert!(
+        suggest_defined_role("supplies-config")
+            .unwrap()
+            .contains("supplies-input")
+    );
+    assert!(
+        suggest_defined_role("logging")
+            .unwrap()
+            .contains("incidental")
+    );
+    assert!(
+        suggest_defined_role("direct-call")
+            .unwrap()
+            .contains("direct-use")
+    );
+    assert_eq!(suggest_defined_role("persists"), None);
+}
+
+#[test]
+fn relationship_kinds_explains_multi_hop_wiring_and_full_injection_with_an_example() {
+    assert!(RELATIONSHIP_KINDS.starts_with("   - direct-use:"));
+    assert!(RELATIONSHIP_KINDS.contains("wires followed by full-injection"));
+    assert!(RELATIONSHIP_KINDS.contains("Example:"));
+    assert!(RELATIONSHIP_KINDS.contains("routes/disk+worker"));
+}

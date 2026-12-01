@@ -114,6 +114,9 @@ $sst map crates/project-graph-typescript/sample --language typescript --target t
 `sst eval skip-route route:<id> --reason "Only the declared dependency remains."`
 records a considered route that carries no relationship. `sst eval skip-rest <piece>
 --reason "Routine helper calls."` applies one reason to the remaining routes in a piece.
+To undo a set-aside made by mistake, run `sst eval reopen route:<id>` for one route,
+`sst eval reopen <piece> --reason "Routine helper calls."` for every route in a piece
+sharing that reason, or `sst eval reopen <piece>` for every set-aside route in a piece.
 Both the manual and LLM evaluators preserve these reasons in the map as deferred
 route reviews. Routes nobody considered remain unreviewed. The page calls deferred
 routes “set aside”, counts them separately from unreviewed routes, and folds routes

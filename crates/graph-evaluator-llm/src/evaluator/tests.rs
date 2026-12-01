@@ -356,6 +356,11 @@ fn other_relationships_carry_their_name_and_need_one() {
         piece: "routes/app".into(),
         problems: vec!["relationship 1: kind other needs other_kind".into()],
     }));
+    assert!(log.0.borrow().iter().any(|event| matches!(
+        event,
+        LogEvent::Warning { piece, message }
+            if piece == "routes/app" && message.contains("other:persists is used in 1 relationship")
+    )));
 }
 
 #[test]
