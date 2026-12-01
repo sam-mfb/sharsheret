@@ -1012,3 +1012,117 @@ fn wires_arrow_follows_the_direction_of_handing_from_hop_links() {
         ]
     );
 }
+
+#[test]
+fn an_unreviewed_route_with_an_explicit_forward_wires_hop_still_directs_the_wires_arrow() {
+    let mut map = stray_to_core_judged(UseRole::Wires, vec![]);
+    let fact = CitationId("fact".into());
+    map.routes = BTreeMap::from([(
+        RouteId("r-unreviewed".into()),
+        MapRoute {
+            status: Status::Observed,
+            use_sites: vec![fact.clone()],
+            origin: RoutePoint::Project(ProjectPoint {
+                module: ModuleId("stray".into()),
+                item: Some("FakeCore".into()),
+            }),
+            hops: vec![MapHop {
+                to: HopTarget::Project {
+                    point: ProjectPoint {
+                        module: ModuleId("core".into()),
+                        item: None,
+                    },
+                    link: HopLink::SenderUsesReceiver,
+                },
+                evidence: vec![fact],
+                support: HopSupport::Established,
+                role: Some(UseRole::Wires),
+            }],
+            end: MapRouteEnd::ReachedUse,
+            description: Review::Unreviewed,
+        },
+    )]);
+    let v = view(&map);
+    let edge = v.edges.iter().find(|e| e.from == "stray").unwrap();
+    assert_eq!(edge.arrows, [arrow(&["wires"], "stray", "core")]);
+    assert_eq!(edge.arrows_by_view, None);
+}
+
+#[test]
+fn route_proposals_update_an_observed_dependency_s_wires_arrow_direction_per_view() {
+    let fact = CitationId("fact".into());
+    let forward_route = |status: Status<RouteDescription>, support: HopSupport| MapRoute {
+        status,
+        use_sites: vec![fact.clone()],
+        origin: RoutePoint::Project(ProjectPoint {
+            module: ModuleId("stray".into()),
+            item: Some("FakeCore".into()),
+        }),
+        hops: vec![MapHop {
+            to: HopTarget::Project {
+                point: ProjectPoint {
+                    module: ModuleId("core".into()),
+                    item: None,
+                },
+                link: HopLink::SenderUsesReceiver,
+            },
+            evidence: vec![fact.clone()],
+            support,
+            role: Some(UseRole::Wires),
+        }],
+        end: MapRouteEnd::ReachedUse,
+        description: judged_route(UseRole::Wires),
+    };
+
+    let valid_map = || {
+        let mut map = stray_to_core_judged(UseRole::Wires, vec![]);
+        map.layers = Layers::new(vec![
+            LayerName("Elsewhere".into()),
+            LayerName("Core".into()),
+        ])
+        .unwrap();
+        map
+    };
+
+    // Case 1: Observed dependency judged Wires, with a ProposedAddition forward
+    // wiring route. Current keeps default core -> stray; Planned and Changes
+    // draw stray -> core so the proposed forward handoff can be traced.
+    let mut added = valid_map();
+    added.routes = BTreeMap::from([(
+        RouteId("r-added".into()),
+        forward_route(Status::ProposedAddition, HopSupport::Proposed),
+    )]);
+    assert!(added.problems().is_empty(), "{:?}", added.problems());
+    let v = view(&added);
+    let edge = v.edges.iter().find(|e| e.from == "stray").unwrap();
+    assert_eq!(edge.arrows, [arrow(&["wires"], "core", "stray")]);
+    assert_eq!(
+        edge.arrows_by_view,
+        Some(ArrowsByView {
+            current: vec![arrow(&["wires"], "core", "stray")],
+            planned: vec![arrow(&["wires"], "stray", "core")],
+            changes: vec![arrow(&["wires"], "stray", "core")],
+        })
+    );
+
+    // Case 2: Observed dependency judged Wires, with a ProposedRemoval forward
+    // wiring route. Current and Changes draw stray -> core; Planned falls back
+    // to core -> stray once the route is removed.
+    let mut removed = valid_map();
+    removed.routes = BTreeMap::from([(
+        RouteId("r-removed".into()),
+        forward_route(Status::ProposedRemoval, HopSupport::Established),
+    )]);
+    assert!(removed.problems().is_empty(), "{:?}", removed.problems());
+    let v = view(&removed);
+    let edge = v.edges.iter().find(|e| e.from == "stray").unwrap();
+    assert_eq!(edge.arrows, [arrow(&["wires"], "stray", "core")]);
+    assert_eq!(
+        edge.arrows_by_view,
+        Some(ArrowsByView {
+            current: vec![arrow(&["wires"], "stray", "core")],
+            planned: vec![arrow(&["wires"], "core", "stray")],
+            changes: vec![arrow(&["wires"], "stray", "core")],
+        })
+    );
+}

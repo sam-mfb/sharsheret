@@ -430,3 +430,44 @@ fn self_constructed_route_judged_wires_on_the_route_alone_still_draws_and_traces
     assert_eq!(lines[0], "app->server arrows: app>server:wires");
     assert_eq!(lines[2], "r-self-2: app>server:wires=[app>server:wires]");
 }
+
+#[test]
+fn fact_only_wires_relationship_with_unreviewed_route_still_draws_forward_arrow() {
+    let graph = graph_with_self_constructed_impl();
+    let workbook = present(
+        &graph,
+        &Presentation {
+            page_size: 20,
+            source: &ByteOffsets,
+            command: Some("sst eval"),
+            clusters: &ClusterPlan::proposed(),
+        },
+    );
+
+    // Cite only the handoff fact: judges the hop and dependency as Wires while
+    // leaving the route itself unreviewed.
+    let recorded = record(
+        &workbook,
+        &Answers::new(),
+        Edit::Relate {
+            piece: PieceId("routes/app+server".into()),
+            kind: "wires".into(),
+            reason: "app builds FakeStore and passes it to server.".into(),
+            cite: vec!["fact:f-pass-server".into()],
+        },
+    )
+    .expect("fact-only wires relationship is valid");
+    let assembled = assemble(&workbook, &recorded.answers).expect("valid evaluation");
+    let built = build_map(&graph, &assembled.evaluation).expect("graph matches");
+    assert!(built.problems.is_empty());
+
+    let route = &built.map.routes[&project_map::RouteId("r-self-2".into())];
+    assert_eq!(route.description, Review::Unreviewed);
+    assert_eq!(route.hops[1].role, Some(UseRole::Wires));
+
+    let html = page(&built.map);
+    let report = inspect_page(&html);
+    let lines: Vec<&str> = report.lines().collect();
+    assert_eq!(lines[0], "app->server arrows: app>server:wires");
+    assert_eq!(lines[2], "r-self-2: app>server:wires=[app>server:wires]");
+}
