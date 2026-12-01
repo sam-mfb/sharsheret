@@ -85,6 +85,17 @@ pub enum Edit {
         piece: PieceId,
         reason: String,
     },
+    /// Undoes setting aside a single route.
+    ReopenRoute {
+        route: String,
+    },
+    /// Undoes setting aside routes in a routes piece: either every route set
+    /// aside with the given reason, or every set-aside route in the piece when
+    /// `reason` is `None`.
+    ReopenPiece {
+        piece: PieceId,
+        reason: Option<String>,
+    },
 }
 
 /// An edit that was kept.
@@ -109,17 +120,35 @@ pub fn record(workbook: &Workbook, answers: &Answers, edit: Edit) -> Result<Reco
     let mut answers = answers.clone();
     let (piece, subject) = apply(workbook, &mut answers, edit)?;
     let review = checking::review(workbook, &answers);
-    let about = |findings: Vec<Finding>| -> Vec<Finding> {
-        findings
-            .into_iter()
-            .filter(|finding| finding.subject == subject || drops_a_cluster(&subject, finding))
-            .collect()
+    let recorded_other = match &subject {
+        Subject::Relationship(id) => answers
+            .get(&piece)
+            .and_then(|a| a.relationships.get(id))
+            .and_then(|r| checking::relationship_kind(&r.kind))
+            .and_then(|kind| match kind {
+                graph_evaluator::RelationshipKind::Other(name) => Some(Subject::OtherRole(name)),
+                _ => None,
+            }),
+        _ => None,
     };
-    let problems = about(review.problems);
+    let problems: Vec<Finding> = review
+        .problems
+        .into_iter()
+        .filter(|finding| finding.subject == subject || drops_a_cluster(&subject, finding))
+        .collect();
     if !problems.is_empty() {
         return Err(Refused { problems });
     }
-    let mut warnings = about(review.warnings);
+    let mut warnings: Vec<Finding> = review
+        .warnings
+        .into_iter()
+        .filter(|finding| {
+            finding.subject == subject
+                || recorded_other
+                    .as_ref()
+                    .is_some_and(|other| finding.subject == *other)
+        })
+        .collect();
     warnings.extend(upward_from_others(workbook, &answers, &subject));
     Ok(Recorded {
         warnings,
@@ -308,6 +337,67 @@ fn apply(
                 }
             }
             Ok((piece, subject))
+        }
+        Edit::ReopenRoute { route } => match workbook.piece_of_route(&route) {
+            Some(piece) => {
+                let id = piece.id.clone();
+                let removed = answers
+                    .get_mut(&id)
+                    .and_then(|entry| entry.set_aside.remove(&route));
+                match removed {
+                    Some(_) => Ok((id, Subject::Reopened(route))),
+                    None => Err(refused(
+                        Subject::SetAside(route.clone()),
+                        format!("{route} is not set aside"),
+                    )),
+                }
+            }
+            None => Err(refused(
+                Subject::SetAside(route.clone()),
+                format!("{route} is not a route in this graph"),
+            )),
+        },
+        Edit::ReopenPiece { piece, reason } => {
+            let subject = Subject::Piece(piece.clone());
+            if !matches!(
+                workbook.piece(&piece).map(|p| &p.subject),
+                Some(PieceSubject::Routes { .. })
+            ) {
+                return Err(refused(
+                    subject,
+                    format!("{} is not a routes piece", piece.0),
+                ));
+            }
+            if let Some(reason) = &reason
+                && reason.trim().is_empty()
+            {
+                return Err(Refused {
+                    problems: vec![Finding {
+                        subject,
+                        rule: Rule::EmptyText,
+                        message: "give the set-aside reason to reopen".into(),
+                    }],
+                });
+            }
+            let Some(entry) = answers.get_mut(&piece) else {
+                return Err(refused(
+                    subject,
+                    format!("{} has no set-aside routes", piece.0),
+                ));
+            };
+            let before = entry.set_aside.len();
+            match &reason {
+                Some(target) => entry.set_aside.retain(|_, stored| stored != target),
+                None => entry.set_aside.clear(),
+            }
+            if entry.set_aside.len() == before {
+                let message = match &reason {
+                    Some(_) => format!("no route in {} is set aside with that reason", piece.0),
+                    None => format!("{} has no set-aside routes", piece.0),
+                };
+                return Err(refused(subject, message));
+            }
+            Ok((piece.clone(), Subject::ReopenedPiece(piece)))
         }
     }
 }

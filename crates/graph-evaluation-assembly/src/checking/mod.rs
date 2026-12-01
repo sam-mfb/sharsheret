@@ -5,9 +5,9 @@
 //! judgment or relationship with no citations, or a cluster that is not
 //! listed. A warning is kept with the answers for a reviewer: a module
 //! judgment whose citations never touch the module, a relationship that
-//! cites no route, a kind its evidence does not show, a module that uses a
-//! module in a cluster listed above its own, or a recorded cluster list that
-//! a fixed list replaces.
+//! cites no route, a kind its evidence does not show, a relationship using
+//! an `other:` role, a module that uses a module in a cluster listed above
+//! its own, or a recorded cluster list that a fixed list replaces.
 //!
 //! The cluster list is the workbook's fixed list when it has one, and
 //! otherwise the list recorded in the clusters piece. Clusters run from top
@@ -36,8 +36,14 @@ pub enum Subject {
     Withdrawn(String),
     /// A route set aside, by its handle.
     SetAside(String),
+    /// A set-aside route that was reopened, by its handle.
+    Reopened(String),
+    /// Set-aside routes reopened in a routes piece.
+    ReopenedPiece(PieceId),
     /// A piece's answers as a whole.
     Piece(PieceId),
+    /// Relationships using an `other:<name>` role.
+    OtherRole(String),
 }
 
 /// The check that produced a finding.
@@ -62,6 +68,8 @@ pub enum Rule {
     CitationOffSubject,
     NoRouteCited,
     KindNotShown,
+    /// One or more relationships use an `other:<name>` role.
+    OtherRelationshipKind,
     /// A module uses a module whose cluster is listed above its own.
     UpwardDependency,
     /// A recorded cluster list is ignored because the workbook fixes the list.
@@ -150,6 +158,7 @@ pub fn review(workbook: &Workbook, answers: &Answers) -> Review {
     for upward in upward_dependencies(workbook, answers) {
         review.warnings.push(upward.finding);
     }
+    review.warnings.extend(other_role_warnings(answers));
     if let Some(list) = clusters {
         let mut seen = BTreeSet::new();
         for name in list {
@@ -324,18 +333,24 @@ pub fn module_kind(text: &str) -> Option<ModuleKind> {
 }
 
 /// What each relationship kind means, as both evaluators tell whoever judges
-/// the routes: one indented bullet per kind, written as the answers spell it.
-/// Each gives the direction the map draws its arrow. An arrow of a kind in
-/// which an implementation or value moves follows it.
-pub const RELATIONSHIP_KINDS: &str = "\
-   - direct-use: one module uses another's types, values or operations itself. Taking another module's type as a parameter type is direct use. Arrow: the module used -> its user.
-   - implements: one module implements a contract another defines. Arrow: the module that defines the contract -> the implementer.
-   - wires: a module receives an implementation from the module that implements it, for example by constructing it there. Arrow: the implementer -> the module that receives the implementation.
-   - full-injection: a module injects an implementation into another module whole and unchanged, for example as a constructor argument. The injecting module got it by wiring it or from an earlier full injection. Who defines the contract does not matter; often neither module does. When the receiving module also uses the implementation itself, record direct-use as well. Arrow: the module that injects -> the module that receives it.
-   - adapted-injection: a module adapts an implementation it got, for example by wrapping it to fit another contract, and injects the adapted one into another module. Show which method the receiver uses and what that method does with the implementation. Arrow: the module that adapts and injects -> the module that receives the adapted implementation.
-   - supplies-input: a module passes a value it obtained, such as one another module returned, into another module. Passing an implementation is wires or an injection instead. Arrow: the module that passes the value -> the module that receives it.
-   - incidental: a use beside the module's concern, such as logging. Arrow: the module used -> its user.
-   - other: none of these fits; name it.";
+/// the routes: one indented bullet per kind, written as the answers spell it,
+/// followed by guidance and an example for multi-hop wiring and injection
+/// routes. Each gives the direction the map draws its arrow. An arrow of a
+/// kind in which an implementation or value moves follows it.
+pub const RELATIONSHIP_KINDS: &str = concat!(
+    "   - direct-use: one module uses another's types, values or operations itself. Taking another module's type as a parameter type is direct use. Arrow: the module used -> its user.\n",
+    "   - implements: one module implements a contract another defines. Arrow: the module that defines the contract -> the implementer.\n",
+    "   - wires: a module receives an implementation from the module that implements it, for example by constructing it there. Arrow: the implementer -> the module that receives the implementation.\n",
+    "   - full-injection: a module injects an implementation into another module whole and unchanged, for example as a constructor argument. The injecting module got it by wiring it or from an earlier full injection. Who defines the contract does not matter; often neither module does. When the receiving module also uses the implementation itself, record direct-use as well. Arrow: the module that injects -> the module that receives it.\n",
+    "   - adapted-injection: a module adapts an implementation it got, for example by wrapping it to fit another contract, and injects the adapted one into another module. Show which method the receiver uses and what that method does with the implementation. Arrow: the module that adapts and injects -> the module that receives the adapted implementation.\n",
+    "   - supplies-input: a module passes a value it obtained, such as one another module returned, into another module. Passing an implementation is wires or an injection instead. Arrow: the module that passes the value -> the module that receives it.\n",
+    "   - incidental: a use beside the module's concern, such as logging. Arrow: the module used -> its user.\n",
+    "   - other: only when none of the roles above fits; name it. Use it rarely; the checks warn whenever an other role is used. Do not use it when a program obtains an implementation from one module and passes it unchanged into another.\n",
+    "\n",
+    "   Multi-hop routes are grouped under their first and last modules even when those two modules never name each other. When a program obtains an implementation from an implementer and passes it unchanged into another module (directly or through intermediate modules), that is wires followed by full-injection, not an other role. Judge that route as full-injection: the map gives the first step from the implementer to the wiring module wires, and each unchanged handoff full-injection. Judge a route that stops at the wiring module without passing the implementation on as wires.\n",
+    "\n",
+    "   Example: `disk` implements `store`'s contract, `app` constructs `disk::DiskStore` and passes it unchanged to `server`, and `server` passes it unchanged to `worker`. The route `disk -> app -> server -> worker` appears in `routes/disk+worker` even though `disk` and `worker` never name each other. Judge it `full-injection`, not `other:...`: on the map, `disk -> app` is `wires`, `app -> server` is `full-injection`, and `server -> worker` is `full-injection`. A route `disk -> app` where `app` constructs `DiskStore` without passing it further is `wires`."
+);
 
 pub fn relationship_kind(text: &str) -> Option<RelationshipKind> {
     match text {
@@ -613,6 +628,133 @@ fn check_citations(
         }
     }
     modules
+}
+
+/// How many relationship identifiers an `other:` warning names before counting the rest.
+const SHOWN_OTHER_RELATIONSHIPS: usize = 3;
+
+/// One warning per distinct `other:<name>` role used in the answers, ordered
+/// by relationship count descending and then by name.
+fn other_role_warnings(answers: &Answers) -> Vec<Finding> {
+    let mut groups: BTreeMap<String, (Vec<&str>, BTreeSet<&str>)> = BTreeMap::new();
+    for piece in answers.values() {
+        for (id, relationship) in &piece.relationships {
+            if let Some(RelationshipKind::Other(name)) = relationship_kind(&relationship.kind) {
+                let (ids, routes) = groups.entry(name).or_default();
+                ids.push(id.as_str());
+                for cited in &relationship.cite {
+                    if matches!(Handle::parse(cited), Ok(Handle::Route(_))) {
+                        routes.insert(cited.as_str());
+                    }
+                }
+            }
+        }
+    }
+    let mut ordered: Vec<_> = groups.into_iter().collect();
+    ordered.sort_by(|(a_name, (a_ids, _)), (b_name, (b_ids, _))| {
+        b_ids
+            .len()
+            .cmp(&a_ids.len())
+            .then_with(|| a_name.cmp(b_name))
+    });
+    ordered
+        .into_iter()
+        .map(|(name, (ids, routes))| {
+            let rel_word = if ids.len() == 1 {
+                "relationship"
+            } else {
+                "relationships"
+            };
+            let route_word = if routes.len() == 1 { "route" } else { "routes" };
+            let shown: Vec<&str> = ids.iter().copied().take(SHOWN_OTHER_RELATIONSHIPS).collect();
+            let examples = match ids.len().saturating_sub(SHOWN_OTHER_RELATIONSHIPS) {
+                0 => shown.join(", "),
+                more => format!("{} and {more} more", shown.join(", ")),
+            };
+            let guidance = match suggest_defined_role(&name) {
+                Some(suggestion) => format!("prefer a defined role when one fits: {suggestion}"),
+                None => "prefer a defined role (direct-use, implements, wires, full-injection, adapted-injection, supplies-input, incidental) when one fits".into(),
+            };
+            let message = format!(
+                "other:{name} is used in {} {rel_word} ({examples}), citing {} {route_word}; {guidance}",
+                ids.len(),
+                routes.len()
+            );
+            Finding {
+                subject: Subject::OtherRole(name),
+                rule: Rule::OtherRelationshipKind,
+                message,
+            }
+        })
+        .collect()
+}
+
+/// Suggests a defined role when an `other:<name>` label matches a known pattern.
+fn suggest_defined_role(name: &str) -> Option<&'static str> {
+    let lower = name.trim().to_ascii_lowercase();
+    if lower.contains("adapt") || lower.contains("wrap") {
+        return Some(
+            "if a module adapts or wraps an implementation and injects it, use adapted-injection",
+        );
+    }
+    if lower.contains("inject")
+        || lower.contains("pass-through")
+        || lower.contains("passthrough")
+        || lower.contains("passed-through")
+        || lower.contains("through-program")
+        || lower.contains("via-program")
+        || (lower.contains("implementation")
+            && (lower.contains("runtime")
+                || lower.contains("through")
+                || lower.contains("program")
+                || lower.contains("receiv")
+                || lower.contains("pass")
+                || lower.contains("forward")
+                || lower.contains("provid")
+                || lower.contains("deliver")))
+    {
+        return Some(
+            "a program obtaining an implementation and passing it unchanged into another module is wires followed by full-injection; judge multi-hop routes as full-injection",
+        );
+    }
+    if lower.contains("wire") || lower.contains("wiring") || lower.contains("construct") {
+        return Some(
+            "a module obtaining an implementation from its implementer is wires (or full-injection if the route continues into another module unchanged)",
+        );
+    }
+    if lower.contains("implement") {
+        return Some("a module implementing another's contract is implements");
+    }
+    if lower.contains("suppl")
+        || lower.contains("input")
+        || lower.contains("data-flow")
+        || lower.contains("dataflow")
+        || lower.contains("value-flow")
+    {
+        return Some(
+            "passing a value into another module is supplies-input (passing an implementation is wires or full-injection)",
+        );
+    }
+    if lower.contains("incidental")
+        || lower.contains("log")
+        || lower.contains("metric")
+        || lower.contains("telemetry")
+        || lower.contains("tracing")
+        || lower.contains("diagnostic")
+    {
+        return Some("a use beside the module's concern, such as logging, is incidental");
+    }
+    if lower.contains("direct")
+        || lower.contains("call")
+        || lower.contains("import")
+        || lower.contains("type-ref")
+        || lower.contains("type-use")
+        || lower.contains("reexport")
+        || lower.contains("re-export")
+    {
+        return Some("using another module's types, values or operations directly is direct-use");
+    }
+    None
 }
 
 #[cfg(test)]

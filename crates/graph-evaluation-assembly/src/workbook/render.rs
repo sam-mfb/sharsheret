@@ -245,7 +245,7 @@ impl<'a> Renderer<'a> {
             .join("+");
         let record = match self.command {
             Some(c) => format!(
-                "\nTo record what these routes mean:\n  {c} relate routes/{piece} --kind direct-use|implements|wires|supplies-input|full-injection|adapted-injection|incidental|other:<name> --reason <text> --cite <handle> [--cite <handle>...]\n  {c} skip-route <route handle> --reason <text>   (considered, carries no relationship)\nA relationship may cite routes from other pieces too.\n"
+                "\nTo record what these routes mean:\n  {c} relate routes/{piece} --kind direct-use|implements|wires|supplies-input|full-injection|adapted-injection|incidental|other:<name> --reason <text> --cite <handle> [--cite <handle>...]\n  {c} skip-route <route handle> --reason <text>   (considered, carries no relationship)\n  {c} reopen <route handle>   (undo a set-aside; or `reopen routes/{piece} [--reason <text>]`)\nA relationship may cite routes from other pieces too.\n"
             ),
             None => String::new(),
         };

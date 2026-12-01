@@ -87,6 +87,23 @@ pub fn run(
             piece: PieceId(args.required_positional("a routes piece")?),
             reason: args.required("--reason")?,
         },
+        "reopen" => {
+            let target = args.required_positional("a route handle or routes piece")?;
+            let reason = args.optional("--reason")?;
+            if target.starts_with("route:") {
+                if reason.is_some() {
+                    return Err(CommandError::Usage(
+                        "give --reason with a routes piece, not a route handle".into(),
+                    ));
+                }
+                Edit::ReopenRoute { route: target }
+            } else {
+                Edit::ReopenPiece {
+                    piece: PieceId(target),
+                    reason,
+                }
+            }
+        }
         other => return Err(CommandError::Usage(format!("unknown command {other:?}"))),
     };
     args.finish()?;
@@ -95,10 +112,20 @@ pub fn run(
             store.save_answers(&recorded.piece, &recorded.answers[&recorded.piece])?;
             store.set_submitted(false)?;
             writeln!(out, "Recorded {}.", subject_text(&recorded.subject))?;
-            if let checking::Subject::Piece(piece) = &recorded.subject {
-                let before = answers.get(piece).map_or(0, |a| a.set_aside.len());
-                let after = recorded.answers[piece].set_aside.len();
-                writeln!(out, "{} routes set aside.", after - before)?;
+            match &recorded.subject {
+                checking::Subject::Piece(piece) => {
+                    let before = answers.get(piece).map_or(0, |a| a.set_aside.len());
+                    let after = recorded.answers[piece].set_aside.len();
+                    writeln!(out, "{} routes set aside.", after - before)?;
+                }
+                checking::Subject::ReopenedPiece(piece) => {
+                    let before = answers.get(piece).map_or(0, |a| a.set_aside.len());
+                    let after = recorded.answers[piece].set_aside.len();
+                    let count = before - after;
+                    let word = if count == 1 { "route" } else { "routes" };
+                    writeln!(out, "{count} {word} reopened.")?;
+                }
+                _ => {}
             }
             print_findings(out, "Warning", &recorded.warnings)?;
             Ok(Outcome::Done)
@@ -138,6 +165,10 @@ pub fn help(command: &str) -> String {
   skip-rest <routes piece> --reason <text>
                              set aside every route of the piece that no relationship
                              cites and that is not set aside already
+  reopen <route>             undo setting aside one route
+  reopen <routes piece> [--reason <text>]
+                             undo setting aside every route of the piece with that
+                             reason, or every set-aside route of the piece
   check                      list every problem and warning
   submit                     check, then mark the answers as finished
 Each answer is checked when it is recorded. A problem refuses it; a warning keeps it.",
@@ -194,6 +225,7 @@ rest of a piece is routine, such as formatting calls or reads of a
 dependency's helpers, `skip-rest` sets it aside in one step with one reason.
 The map keeps the reason and labels these routes set aside, separately from
 unreviewed routes. Do not both cite a route in a relationship and set it aside.
+If you set a route or group aside by mistake, undo it with `reopen`.
 Each module piece counts its routes by where they lead and names the piece
 that lists them.
 
@@ -204,8 +236,9 @@ source in the project checkout when the evidence needs it.
 Pieces are independent once the module pieces are done, so several workers
 can take different pieces at the same time.
 
-When `{c} index` shows every piece done and `{c} check` finds no problems,
-run `{c} submit`.
+When `{c} index` shows every piece done and `{c} check` finds no problems
+(review any warnings, such as `other:` roles or upward cluster uses), run
+`{c} submit`.
 
 {help}
 ",
@@ -419,7 +452,10 @@ fn subject_text(subject: &checking::Subject) -> String {
         Subject::Relationship(id) => format!("relationship {id}"),
         Subject::Withdrawn(id) => format!("the withdrawal of {id}"),
         Subject::SetAside(route) => format!("{route} as set aside"),
+        Subject::Reopened(route) => format!("the reopening of {route}"),
+        Subject::ReopenedPiece(piece) => format!("reopening in {}", piece.0),
         Subject::Piece(piece) => piece.0.clone(),
+        Subject::OtherRole(name) => format!("other:{name}"),
     }
 }
 

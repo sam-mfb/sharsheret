@@ -321,3 +321,136 @@ fn show_pages_through_every_site_of_a_route_used_at_many() {
         CommandError::Usage(_)
     ));
 }
+
+#[test]
+fn reopen_undoes_a_set_aside_route_or_reason_group_and_clears_submission() {
+    let mut graph = fixture::graph();
+    let extra = graph.routes[&project_graph::RouteId("r-wire".into())].clone();
+    graph
+        .routes
+        .insert(project_graph::RouteId("r-wire-2".into()), extra.clone());
+    graph
+        .routes
+        .insert(project_graph::RouteId("r-wire-3".into()), extra);
+    let session = Session::of(&graph);
+
+    session.run(&[
+        "skip-route",
+        "route:r-wire",
+        "--reason",
+        "Accidental single skip.",
+    ]);
+    session.run(&[
+        "skip-rest",
+        "routes/app+disk",
+        "--reason",
+        "Accidental batch skip.",
+    ]);
+    assert_eq!(session.run(&["submit"]).0, Outcome::Done);
+    assert!(session.store.submitted().unwrap());
+
+    // Undo one route; submission clears and progress drops from done.
+    let (outcome, text) = session.run(&["reopen", "route:r-wire"]);
+    assert_eq!(outcome, Outcome::Done);
+    assert_eq!(text, "Recorded the reopening of route:r-wire.\n");
+    assert!(!session.store.submitted().unwrap());
+    let (_, index) = session.run(&["index"]);
+    assert!(
+        index
+            .lines()
+            .any(|l| l.contains("2 of 3 routes") && l.contains("routes/app+disk")),
+        "{index}"
+    );
+    let (_, shown) = session.run(&["show", "routes/app+disk"]);
+    assert!(!shown.contains("Set aside route:r-wire:"));
+    assert!(shown.contains("Set aside route:r-wire-2: Accidental batch skip."));
+
+    // Undo the batch by reason.
+    let (outcome, text) = session.run(&[
+        "reopen",
+        "routes/app+disk",
+        "--reason",
+        "Accidental batch skip.",
+    ]);
+    assert_eq!(outcome, Outcome::Done);
+    assert_eq!(
+        text,
+        "Recorded reopening in routes/app+disk.\n2 routes reopened.\n"
+    );
+    let (_, index) = session.run(&["index"]);
+    assert!(
+        index
+            .lines()
+            .any(|l| l.contains("not started") && l.contains("routes/app+disk")),
+        "{index}"
+    );
+
+    // Undo all set-aside routes of a piece without naming a reason.
+    session.run(&["skip-route", "route:r-write", "--reason", "Skipped."]);
+    let (outcome, text) = session.run(&["reopen", "routes/app"]);
+    assert_eq!(outcome, Outcome::Done);
+    assert_eq!(
+        text,
+        "Recorded reopening in routes/app.\n1 route reopened.\n"
+    );
+
+    // Bad usage and refused reopens.
+    assert!(matches!(
+        session.fail(&["reopen", "route:r-write", "--reason", "Skipped."]),
+        CommandError::Usage(_)
+    ));
+    let (outcome, text) = session.run(&["reopen", "route:r-write"]);
+    assert_eq!(outcome, Outcome::Refused);
+    assert!(text.contains("is not set aside"), "{text}");
+}
+
+#[test]
+fn check_and_relate_warn_on_other_roles_with_counts_without_refusing() {
+    let session = Session::new();
+    let (outcome, text) = session.run(&[
+        "relate",
+        "routes/app+disk",
+        "--kind",
+        "other:injected-through-program",
+        "--reason",
+        "app passes DiskStore unchanged.",
+        "--cite",
+        "route:r-wire",
+    ]);
+    assert_eq!(outcome, Outcome::Done);
+    assert!(
+        text.contains("Warning (other:injected-through-program):"),
+        "{text}"
+    );
+    assert!(text.contains("wires followed by full-injection"), "{text}");
+
+    let (outcome, check_out) = session.run(&["check"]);
+    assert_eq!(outcome, Outcome::Done);
+    assert!(
+        check_out.contains("Warning (other:injected-through-program): other:injected-through-program is used in 1 relationship"),
+        "{check_out}"
+    );
+    assert!(check_out.contains("0 problems, 1 warnings;"), "{check_out}");
+
+    // Submit still accepts warnings.
+    let (outcome, submit_out) = session.run(&["submit"]);
+    assert_eq!(outcome, Outcome::Done, "{submit_out}");
+    assert!(submit_out.contains("Submitted."), "{submit_out}");
+}
+
+#[test]
+fn help_and_instructions_mention_reopen() {
+    let workbook = present(
+        &fixture::graph(),
+        &Presentation {
+            page_size: 10,
+            source: &ByteOffsets,
+            command: Some("sst eval"),
+            clusters: &ClusterPlan::proposed(),
+        },
+    );
+    let text = instructions("sst eval", &workbook);
+    assert!(text.contains("reopen <route>"));
+    assert!(text.contains("reopen <routes piece> [--reason <text>]"));
+    assert!(text.contains("undo it with `reopen`"));
+}

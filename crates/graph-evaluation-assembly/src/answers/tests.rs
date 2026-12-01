@@ -412,6 +412,231 @@ fn recording_a_cluster_list_shows_the_upward_uses_it_creates() {
     assert!(down.warnings.is_empty());
 }
 
+#[test]
+fn recording_an_other_role_warns_immediately_without_blocking_or_leaking_to_other_edits() {
+    let workbook = workbook();
+    let other = record(
+        &workbook,
+        &Answers::new(),
+        Edit::Relate {
+            piece: PieceId("routes/app+disk".into()),
+            kind: "other:injected-through-program".into(),
+            reason: "app passes disk unchanged.".into(),
+            cite: vec!["route:r-wire".into()],
+        },
+    )
+    .unwrap();
+    assert_eq!(rules(&other.warnings), [Rule::OtherRelationshipKind]);
+    assert_eq!(
+        other.warnings[0].subject,
+        Subject::OtherRole("injected-through-program".into())
+    );
+    assert!(
+        other.warnings[0]
+            .message
+            .contains("wires followed by full-injection")
+    );
+
+    // An unrelated defined-role edit does not repeat the other-role warning.
+    let normal = record(
+        &workbook,
+        &other.answers,
+        Edit::Relate {
+            piece: PieceId("routes/disk+store".into()),
+            kind: "implements".into(),
+            reason: "disk implements store.".into(),
+            cite: vec!["route:r-impl".into(), "fact:f-impl".into()],
+        },
+    )
+    .unwrap();
+    assert!(normal.warnings.is_empty());
+}
+
+#[test]
+fn a_set_aside_route_can_be_reopened_individually() {
+    let workbook = workbook();
+    let set = record(
+        &workbook,
+        &Answers::new(),
+        Edit::SetAside {
+            route: "route:r-write".into(),
+            reason: "Mistake.".into(),
+        },
+    )
+    .unwrap();
+    assert!(
+        set.answers[&PieceId("routes/app".into())]
+            .set_aside
+            .contains_key("route:r-write")
+    );
+
+    let reopened = record(
+        &workbook,
+        &set.answers,
+        Edit::ReopenRoute {
+            route: "route:r-write".into(),
+        },
+    )
+    .unwrap();
+    assert_eq!(reopened.piece, PieceId("routes/app".into()));
+    assert_eq!(reopened.subject, Subject::Reopened("route:r-write".into()));
+    assert!(
+        reopened.answers[&PieceId("routes/app".into())]
+            .set_aside
+            .is_empty()
+    );
+
+    // Reopening a route that is not set aside or does not exist is refused.
+    let again = record(
+        &workbook,
+        &reopened.answers,
+        Edit::ReopenRoute {
+            route: "route:r-write".into(),
+        },
+    )
+    .unwrap_err();
+    assert!(again.problems[0].message.contains("is not set aside"));
+
+    let missing = record(
+        &workbook,
+        &reopened.answers,
+        Edit::ReopenRoute {
+            route: "route:nope".into(),
+        },
+    )
+    .unwrap_err();
+    assert!(
+        missing.problems[0]
+            .message
+            .contains("is not a route in this graph")
+    );
+}
+
+#[test]
+fn a_pieces_set_aside_routes_can_be_reopened_by_reason_or_all_at_once() {
+    let mut graph = testing::graph();
+    let extra = graph.routes[&project_graph::RouteId("r-wire".into())].clone();
+    graph
+        .routes
+        .insert(project_graph::RouteId("r-wire-2".into()), extra.clone());
+    graph
+        .routes
+        .insert(project_graph::RouteId("r-wire-3".into()), extra);
+    let workbook = present(
+        &graph,
+        &Presentation {
+            page_size: 10,
+            source: &ByteOffsets,
+            command: Some("sst eval"),
+            clusters: &ClusterPlan::proposed(),
+        },
+    );
+    let piece = PieceId("routes/app+disk".into());
+    let answers = record(
+        &workbook,
+        &Answers::new(),
+        Edit::SetAside {
+            route: "route:r-wire".into(),
+            reason: "Keep this reason.".into(),
+        },
+    )
+    .unwrap()
+    .answers;
+    let answers = record(
+        &workbook,
+        &answers,
+        Edit::SetAsideRest {
+            piece: piece.clone(),
+            reason: "Wrong reason.".into(),
+        },
+    )
+    .unwrap()
+    .answers;
+
+    // Reopen only the "Wrong reason." group.
+    let by_reason = record(
+        &workbook,
+        &answers,
+        Edit::ReopenPiece {
+            piece: piece.clone(),
+            reason: Some("Wrong reason.".into()),
+        },
+    )
+    .unwrap();
+    assert_eq!(by_reason.subject, Subject::ReopenedPiece(piece.clone()));
+    let remaining = &by_reason.answers[&piece].set_aside;
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining["route:r-wire"], "Keep this reason.");
+
+    // Mismatched reason and blank reason are refused.
+    let mismatch = record(
+        &workbook,
+        &by_reason.answers,
+        Edit::ReopenPiece {
+            piece: piece.clone(),
+            reason: Some("Wrong reason.".into()),
+        },
+    )
+    .unwrap_err();
+    assert!(
+        mismatch.problems[0]
+            .message
+            .contains("is set aside with that reason")
+    );
+    let blank = record(
+        &workbook,
+        &by_reason.answers,
+        Edit::ReopenPiece {
+            piece: piece.clone(),
+            reason: Some("   ".into()),
+        },
+    )
+    .unwrap_err();
+    assert_eq!(blank.problems[0].rule, Rule::EmptyText);
+
+    // Reopen all remaining set-aside routes in the piece.
+    let all = record(
+        &workbook,
+        &by_reason.answers,
+        Edit::ReopenPiece {
+            piece: piece.clone(),
+            reason: None,
+        },
+    )
+    .unwrap();
+    assert!(all.answers[&piece].set_aside.is_empty());
+
+    // Reopening again with nothing left is refused, as is a non-routes piece.
+    let empty = record(
+        &workbook,
+        &all.answers,
+        Edit::ReopenPiece {
+            piece: piece.clone(),
+            reason: None,
+        },
+    )
+    .unwrap_err();
+    assert!(
+        empty.problems[0]
+            .message
+            .contains("has no set-aside routes")
+    );
+    let non_routes = record(
+        &workbook,
+        &all.answers,
+        Edit::ReopenPiece {
+            piece: PieceId::module("app"),
+            reason: None,
+        },
+    )
+    .unwrap_err();
+    assert!(
+        non_routes.problems[0]
+            .message
+            .contains("is not a routes piece")
+    );
+}
+
 fn rules(findings: &[Finding]) -> Vec<Rule> {
     findings.iter().map(|f| f.rule).collect()
 }
