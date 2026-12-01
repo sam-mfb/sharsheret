@@ -290,13 +290,44 @@ fn a_route_starting_at_the_implementer_wires_its_first_step_even_when_sender_cal
         [(dependency("program", "server"), UseRole::Wires)]
     );
 
-    // Judged adapted-injection: an adapter's own route keeps adapted-injection on its first step.
+    // Judged adapted-injection with no hop marked: no step is guessed to
+    // be the adapting one, so the steps are wires, then full injection.
     let adapted = steps(&self_constructed(UseRole::AdaptedInjection));
     assert_eq!(
         roles(&adapted),
         [
-            (dependency("program", "server"), UseRole::AdaptedInjection),
+            (dependency("program", "server"), UseRole::Wires),
+            (dependency("server", "mcp"), UseRole::FullInjection),
+        ]
+    );
+}
+
+#[test]
+fn only_the_hop_marked_adapted_is_the_adapting_step() {
+    // keymode's implementation is wired into program, passed unchanged to
+    // server, and adapted on the way into mcp. The route is judged adapted
+    // injection, and the evaluator marks the adapting hop.
+    let mut routes = injection_route(judged(UseRole::AdaptedInjection));
+    let route = routes.values_mut().next().unwrap();
+    route.hops[3].role = Some(UseRole::AdaptedInjection);
+    assert_eq!(
+        roles(&steps(&routes)),
+        [
+            (dependency("program", "keymode"), UseRole::Wires),
+            (dependency("program", "server"), UseRole::FullInjection),
             (dependency("server", "mcp"), UseRole::AdaptedInjection),
+        ]
+    );
+}
+
+#[test]
+fn an_adapted_injection_with_no_marked_hop_passes_the_value_on_in_full() {
+    assert_eq!(
+        roles(&steps(&injection_route(judged(UseRole::AdaptedInjection)))),
+        [
+            (dependency("program", "keymode"), UseRole::Wires),
+            (dependency("program", "server"), UseRole::FullInjection),
+            (dependency("server", "mcp"), UseRole::FullInjection),
         ]
     );
 }

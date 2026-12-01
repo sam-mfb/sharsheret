@@ -7,7 +7,9 @@
 //! judgment whose citations never touch the module, a relationship that
 //! cites no route, a kind its evidence does not show, a `full-injection` on
 //! a route starting at the implementer's own construction without a `wires`
-//! judgment on its first step, a relationship using an `other:` role, a
+//! judgment on its first step, an `adapted-injection` on a route none of
+//! whose hops is marked as the adapting one, a relationship using an
+//! `other:` role, a
 //! module that uses a module in a cluster listed above its own, or a
 //! recorded cluster list that a fixed list replaces.
 //!
@@ -18,7 +20,7 @@
 
 use crate::answers::{Answers, ModuleAnswer, RelationshipAnswer};
 use crate::handles::Handle;
-use crate::workbook::{PieceId, PieceSubject, Workbook};
+use crate::workbook::{PieceId, PieceSubject, RefInfo, Workbook};
 use graph_evaluator::{
     ClusterName, Clusters, Decision, GraphEvaluation, ModuleJudgment, ModuleKind, Relationship,
     RelationshipKind,
@@ -74,6 +76,10 @@ pub enum Rule {
     /// construction and pushes directly to another module without that first
     /// step being judged `wires`.
     FullInjectionFromImplementer,
+    /// `adapted-injection` cites a route but no `adapted-injection`
+    /// relationship cites a fact of any of its hops between modules, so the
+    /// map cannot tell which step adapts the value.
+    AdaptingHopMissing,
     /// One or more relationships use an `other:<name>` role.
     OtherRelationshipKind,
     /// A module uses a module whose cluster is listed above its own.
@@ -106,12 +112,10 @@ pub struct Assembled {
 pub fn review(workbook: &Workbook, answers: &Answers) -> Review {
     let mut review = Review::default();
     let clusters = cluster_list(workbook, answers);
-    let wired_facts: BTreeSet<&str> = answers
-        .values()
-        .flat_map(|piece| piece.relationships.values())
-        .filter(|rel| relationship_kind(&rel.kind) == Some(RelationshipKind::Wires))
-        .flat_map(|rel| rel.cite.iter().map(String::as_str))
-        .collect();
+    let marked = Marked {
+        wired: cited_by(answers, RelationshipKind::Wires),
+        adapted: cited_by(answers, RelationshipKind::AdaptedInjection),
+    };
     for (piece_id, piece) in answers {
         let Some(found) = workbook.piece(piece_id) else {
             review.problem(
@@ -139,7 +143,7 @@ pub fn review(workbook: &Workbook, answers: &Answers) -> Review {
             );
         }
         for (id, relationship) in &piece.relationships {
-            check_relationship(workbook, id, relationship, &wired_facts, &mut review);
+            check_relationship(workbook, id, relationship, &marked, &mut review);
         }
         for (route, reason) in &piece.set_aside {
             let subject = Subject::SetAside(route.clone());
@@ -365,7 +369,11 @@ pub const RELATIONSHIP_KINDS: &str = concat!(
     "\n",
     "   When a module constructs its own implementation and hands it directly to another module, that first cross-module handoff is wires, not full-injection (whichever side makes the call): the implementer did not obtain the implementation from another module. Record direct-use as well for the builder's use of the trait or contract. Full-injection applies only when a receiving module passes the implementation on unchanged to a later module.\n",
     "\n",
-    "   Example: `app` defines `FakeStore` (implementing `store`'s contract), constructs it inside `app`, and passes it to `server`, which passes it unchanged to `worker`. Record `implements` and `direct-use` between `app` and `store` for `app`'s implementation and use of the trait. For a route ending in `server` (`app -> app -> server`), judge it `wires`, not `full-injection`. For a route continuing to `worker` (`app -> app -> server -> worker`), judge the first handoff (`app -> server`, citing its handoff fact) as `wires` and the later unchanged pass-on (`server -> worker`, citing the route) as `full-injection`."
+    "   Example: `app` defines `FakeStore` (implementing `store`'s contract), constructs it inside `app`, and passes it to `server`, which passes it unchanged to `worker`. Record `implements` and `direct-use` between `app` and `store` for `app`'s implementation and use of the trait. For a route ending in `server` (`app -> app -> server`), judge it `wires`, not `full-injection`. For a route continuing to `worker` (`app -> app -> server -> worker`), judge the first handoff (`app -> server`, citing its handoff fact) as `wires` and the later unchanged pass-on (`server -> worker`, citing the route) as `full-injection`.\n",
+    "\n",
+    "   When you judge a route adapted-injection, mark the hop where the adaptation happens: cite that hop's fact in the adapted-injection relationship, along with the route. Only that step is adapted-injection on the map. The steps before it and after it pass the value on unchanged, so the map gives them wires and full-injection as above. If no hop is marked, the map shows every step as unchanged and the checks warn.\n",
+    "\n",
+    "   Example: `app` gets `rules`' `Rules` and passes it unchanged to `server`, which passes it unchanged to `mcp`. `mcp` wraps it in its own `ApiTokens` to fit `identity`'s contract and hands that to `identity`. Judge the route `rules -> app -> server -> mcp -> identity` adapted-injection, citing the route and the fact of the hop from `mcp` into `identity`. On the map, `rules -> app` is `wires`, `app -> server` and `server -> mcp` are `full-injection`, and `mcp -> identity` is `adapted-injection`."
 );
 
 pub fn relationship_kind(text: &str) -> Option<RelationshipKind> {
@@ -563,7 +571,7 @@ fn check_relationship(
     workbook: &Workbook,
     id: &str,
     relationship: &RelationshipAnswer,
-    wired_facts: &BTreeSet<&str>,
+    marked: &Marked,
     review: &mut Review,
 ) {
     let subject = Subject::Relationship(id.into());
@@ -609,6 +617,9 @@ fn check_relationship(
             "implements is claimed but no cited evidence holds an implements fact".into(),
         );
     }
+    if kind == Some(RelationshipKind::AdaptedInjection) {
+        check_adapting_hop(&subject, &resolved, marked, review);
+    }
     if kind == Some(RelationshipKind::FullInjection) {
         for (cited, info) in &resolved {
             let Some(sc) = &info.self_constructed else {
@@ -627,7 +638,7 @@ fn check_relationship(
                 let first_step_wired = sc
                     .first_step_facts
                     .iter()
-                    .any(|fact| wired_facts.contains(fact.as_str()));
+                    .any(|fact| marked.wired.contains(fact.as_str()));
                 if !first_step_wired {
                     let via = if sc.first_step_facts.is_empty() {
                         String::new()
@@ -645,6 +656,63 @@ fn check_relationship(
                 }
             }
         }
+    }
+}
+
+/// Facts that relationships of each kind cite, which mark the hops holding
+/// them with that kind on the map.
+struct Marked<'a> {
+    wired: BTreeSet<&'a str>,
+    adapted: BTreeSet<&'a str>,
+}
+
+/// Everything the answers' relationships of `kind` cite.
+fn cited_by(answers: &Answers, kind: RelationshipKind) -> BTreeSet<&str> {
+    answers
+        .values()
+        .flat_map(|piece| piece.relationships.values())
+        .filter(|rel| relationship_kind(&rel.kind).as_ref() == Some(&kind))
+        .flat_map(|rel| rel.cite.iter().map(String::as_str))
+        .collect()
+}
+
+/// How many hop facts an adapting-hop warning lists before counting the rest.
+const SHOWN_STEP_FACTS: usize = 6;
+
+/// Warns for each route an adapted injection cites when no adapted-injection
+/// relationship cites a fact of one of its hops between modules. The map
+/// gives adapted injection only to the hop marked so; without one, every
+/// step passes the value on in full.
+fn check_adapting_hop(
+    subject: &Subject,
+    resolved: &[(&String, &RefInfo)],
+    marked: &Marked,
+    review: &mut Review,
+) {
+    for (cited, info) in resolved {
+        if !cited.starts_with("route:") || info.step_facts.is_empty() {
+            continue;
+        }
+        let facts: Vec<&str> = info
+            .step_facts
+            .iter()
+            .flatten()
+            .map(String::as_str)
+            .collect();
+        if facts.iter().any(|fact| marked.adapted.contains(fact)) {
+            continue;
+        }
+        let mut shown = facts[..facts.len().min(SHOWN_STEP_FACTS)].join(", ");
+        if facts.len() > SHOWN_STEP_FACTS {
+            shown.push_str(&format!(" and {} more", facts.len() - SHOWN_STEP_FACTS));
+        }
+        review.warning(
+            subject.clone(),
+            Rule::AdaptingHopMissing,
+            format!(
+                "{cited} is judged adapted-injection, but no hop of it is marked as the adapting one, so the map shows every step as passing the value on unchanged; cite the fact of the hop where the value is adapted in an adapted-injection relationship (its hops between modules hold {shown})"
+            ),
+        );
     }
 }
 

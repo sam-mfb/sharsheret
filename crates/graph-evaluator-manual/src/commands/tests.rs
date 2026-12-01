@@ -163,6 +163,13 @@ fn submit_refuses_while_problems_remain_and_any_later_answer_clears_the_submissi
     let (outcome, text) = session.run(&["submit"]);
     assert_eq!(outcome, Outcome::Done, "{text}");
     assert!(session.store.submitted().unwrap());
+    // Submitting reports the counts the answers hold, from the workbook.
+    assert!(
+        text.contains(
+            "Submitted: 1 of 3 modules judged and 0 deferred, 0 relationships, 0 routes set aside."
+        ),
+        "{text}"
+    );
     session.run(&["defer", "app", "--reason", "Needs a look at main."]);
     assert!(!session.store.submitted().unwrap());
 }
@@ -435,7 +442,7 @@ fn check_and_relate_warn_on_other_roles_with_counts_without_refusing() {
     // Submit still accepts warnings.
     let (outcome, submit_out) = session.run(&["submit"]);
     assert_eq!(outcome, Outcome::Done, "{submit_out}");
-    assert!(submit_out.contains("Submitted."), "{submit_out}");
+    assert!(submit_out.contains("Submitted:"), "{submit_out}");
 }
 
 #[test]
@@ -634,5 +641,5 @@ fn relate_and_check_warn_when_full_injection_starts_at_the_implementers_construc
     assert!(check_out.contains("0 problems, 1 warnings;"), "{check_out}");
     let (outcome, submit_out) = session.run(&["submit"]);
     assert_eq!(outcome, Outcome::Done, "{submit_out}");
-    assert!(submit_out.contains("Submitted."), "{submit_out}");
+    assert!(submit_out.contains("Submitted:"), "{submit_out}");
 }

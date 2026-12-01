@@ -730,6 +730,34 @@ fn an_injection_judged_on_its_route_alone_gives_each_step_s_dependency_its_role(
 }
 
 #[test]
+fn an_adapted_injection_gives_adapted_injection_only_to_the_hop_marked_as_adapting() {
+    let roles = |evaluation: &GraphEvaluation| {
+        let map = build_map(&graph(), evaluation).unwrap().map;
+        ["store", "port"].map(
+            |to| match &map.dependencies[&dependency("app", to)].description {
+                Review::Judged { judgment, .. } => judgment.role.clone(),
+                other => panic!("app -> {to} is not judged: {other:?}"),
+            },
+        )
+    };
+    let mut evaluation = evaluation();
+    // Judged on the route alone, no hop is marked as the adapting one, so
+    // none is guessed: app wires the saver and passes it on in full.
+    evaluation.relationships = vec![relationship(
+        RelationshipKind::AdaptedInjection,
+        "app wraps the saver before port gets it",
+        vec![route_ref("inject")],
+    )];
+    assert_eq!(roles(&evaluation), [UseRole::Wires, UseRole::FullInjection]);
+    // Citing the hop into port marks it as the adapting step.
+    evaluation.relationships[0].evidence.push(fact_ref("pass"));
+    assert_eq!(
+        roles(&evaluation),
+        [UseRole::Wires, UseRole::AdaptedInjection]
+    );
+}
+
+#[test]
 fn several_relationships_on_one_subject_combine_in_evaluation_order() {
     let mut evaluation = evaluation();
     evaluation.relationships.push(relationship(
