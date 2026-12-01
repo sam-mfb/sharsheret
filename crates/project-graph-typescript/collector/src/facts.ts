@@ -9,7 +9,9 @@
 // `{ owner: function, projection: name }`, a field is
 // `{ owner: class or interface, projection: name }`, a function's result is
 // projection `return`, and a method call's receiver moves into the called
-// method's `self`. A top-level variable is its own item.
+// method's `self`. A top-level variable is its own item. The projection
+// `self` is kept for receivers: a parameter, local or field whose source name
+// is `self` is projected `self (named)` instead.
 //
 // A closure (a function expression, arrow function or nested function that
 // is not an item) shares its enclosing item's places, with names marked
@@ -261,13 +263,13 @@ class FileFacts {
       if (owner) this.flow(node.body, { place: { owner, projection: "return" } }, "return", null);
     } else if (ts.isPropertyDeclaration(node) && node.initializer && ts.isIdentifier(node.name)) {
       const owner = this.project.items.get(node.parent);
-      if (owner) this.flow(node.initializer, { place: { owner, projection: node.name.text } }, "store", null);
+      if (owner) this.flow(node.initializer, { place: { owner, projection: named(node.name.text) } }, "store", null);
     } else if (ts.isParameter(node) && ts.isParameterPropertyDeclaration(node, node.parent) && ts.isIdentifier(node.name)) {
       const constructor = this.project.items.get(node.parent);
       const owner = this.project.items.get(node.parent.parent);
       if (constructor && owner) {
         const name = node.name.text;
-        this.write({ place: { owner: constructor, projection: name } }, { kind: "store" }, { place: { owner, projection: name } }, node);
+        this.write({ place: { owner: constructor, projection: named(name) } }, { kind: "store" }, { place: { owner, projection: named(name) } }, node);
       }
     }
     ts.forEachChild(node, (child) => this.visit(child));
@@ -310,7 +312,7 @@ class FileFacts {
     const dispatch: Dispatch = "external" in target ? "foreign" : this.dispatchOf(declaration);
     const id = this.write(owner, { kind: "call", dispatch }, target, call);
     if ("item" in target && ts.isPropertyAccessExpression(call.expression) && isInstanceMethod(declaration)) {
-      const self: Endpoint = { place: { owner: target.item, projection: "self" } };
+      const self: Endpoint = { place: { owner: target.item, projection: RECEIVER } };
       const link: Link = { argument: this.callSite(call), returned: null };
       this.facts.receiver(id, this.flow(call.expression.expression, self, "pass", null, link));
     }
@@ -355,7 +357,7 @@ class FileFacts {
       }
       const name = parameter.name.text;
       if ("item" in target) {
-        this.flow(arg, { place: { owner: target.item, projection: name } }, "pass", null, link);
+        this.flow(arg, { place: { owner: target.item, projection: named(name) } }, "pass", null, link);
         this.callbackArgument(arg, target.item, name);
       } else if ("external" in target && !target.external.startsWith(`${LIBRARY}#`)) {
         this.flow(arg, { external: `${target.external}(${name})` }, "pass", null, link);
@@ -482,10 +484,10 @@ class FileFacts {
     if (!owner) return [];
     return literal.properties.flatMap((property) => {
       if (ts.isPropertyAssignment(property) && ts.isIdentifier(property.name)) {
-        return this.flow(property.initializer, { place: { owner, projection: property.name.text } }, "store", condition);
+        return this.flow(property.initializer, { place: { owner, projection: named(property.name.text) } }, "store", condition);
       }
       if (ts.isShorthandPropertyAssignment(property)) {
-        return this.flow(property.name, { place: { owner, projection: property.name.text } }, "store", condition);
+        return this.flow(property.name, { place: { owner, projection: named(property.name.text) } }, "store", condition);
       }
       return [];
     });
@@ -575,7 +577,7 @@ class FileFacts {
     fn.parameters.forEach((parameter, index) => {
       if (!ts.isIdentifier(parameter.name)) return;
       const into: Endpoint = item
-        ? { place: { owner: item, projection: parameter.name.text } }
+        ? { place: { owner: item, projection: named(parameter.name.text) } }
         : this.placeOf(parameter, parameter.name.text);
       this.write({ place: { owner, projection: `${name}(${index})` } }, { kind: "pass" }, into, parameter);
     });
@@ -695,10 +697,10 @@ class FileFacts {
   private placeOf(declaration: ts.Node, name: string): Endpoint {
     if (ts.isParameter(declaration)) {
       const owner = this.project.items.get(declaration.parent);
-      if (owner) return { place: { owner, projection: name } };
+      if (owner) return { place: { owner, projection: named(name) } };
     }
     const closure = this.closureAround(declaration);
-    const projection = closure ? `${name}@closure:${this.offset(closure)}` : name;
+    const projection = closure ? `${named(name)}@closure:${this.offset(closure)}` : named(name);
     return { place: { owner: this.ownerOf(declaration), projection } };
   }
 
@@ -720,7 +722,7 @@ class FileFacts {
       let inner = this.captured.get(key);
       if (!inner) {
         if (!("place" in current)) return current;
-        inner = { place: { owner: current.place.owner, projection: `${name}@closure:${this.offset(closure)}` } };
+        inner = { place: { owner: current.place.owner, projection: `${named(name)}@closure:${this.offset(closure)}` } };
         this.write(current, { kind: "capture" }, inner, closure);
         this.captured.set(key, inner);
       }
@@ -922,7 +924,7 @@ class FileFacts {
     }
     if (!container) return undefined;
     const owner = this.project.items.get(container);
-    if (owner) return { place: { owner, projection: name } };
+    if (owner) return { place: { owner, projection: named(name) } };
     const target = this.project.endpointOf(container);
     return target && "external" in target ? { external: this.project.externalName(declaration) } : undefined;
   }
@@ -962,6 +964,14 @@ const ELEMENT_PARAMETERS: ReadonlyMap<string, readonly number[]> = new Map<strin
   ["reduce", [1]],
   ["reduceRight", [1]],
 ]);
+
+/** The projection of the value a method is called on. */
+const RECEIVER = "self";
+
+/** The projection of a parameter, local or field with this source name; `self` is kept for receivers (see the header). */
+function named(name: string): string {
+  return name === RECEIVER ? `${RECEIVER} (named)` : name;
+}
 
 /** Whether an endpoint is a callback parameter's argument or result slot (see the header). */
 function isCallbackSlot(endpoint: Endpoint): boolean {

@@ -110,8 +110,10 @@ pub enum Endpoint {
     Module(ModuleId),
     Item(ItemId),
     /// A named field, argument, capture or local within an item. Both
-    /// graphers name a method's receiver, the value it is called on, `self`;
-    /// other arguments are named as each language's grapher names them,
+    /// graphers name a method's receiver, the value it is called on, `self`,
+    /// and keep that name for receivers: the TypeScript grapher names a
+    /// parameter, local or field written `self` in source `self (named)`.
+    /// Other arguments are named as each language's grapher names them,
     /// such as `argument 1` in Rust.
     Place {
         owner: ItemId,
