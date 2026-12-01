@@ -393,3 +393,259 @@ fn an_empty_blank_or_repeating_list_cannot_be_fixed() {
         .collect();
     assert_eq!(names, ["Program", "Base"]);
 }
+
+#[test]
+fn route_handle_resolves_both_workbook_handles_and_map_route_ids() {
+    let mut graph = testing::graph();
+    let wire = graph.routes[&RouteId("r-wire".into())].clone();
+    graph.routes.insert(RouteId("route:8151".into()), wire);
+    let workbook = present(
+        &graph,
+        &Presentation {
+            page_size: 10,
+            source: &ByteOffsets,
+            command: Some("sst eval"),
+            clusters: &ClusterPlan::proposed(),
+        },
+    );
+    // Rust-style IDs (`route:8151` in map.toml, `route:route:8151` in workbook).
+    assert_eq!(
+        workbook.route_handle("route:route:8151").as_deref(),
+        Some("route:route:8151")
+    );
+    assert_eq!(
+        workbook.route_handle("route:8151").as_deref(),
+        Some("route:route:8151")
+    );
+    // TypeScript/fixture-style IDs (`r-wire` in map.toml, `route:r-wire` in workbook).
+    assert_eq!(
+        workbook.route_handle("route:r-wire").as_deref(),
+        Some("route:r-wire")
+    );
+    assert_eq!(
+        workbook.route_handle("r-wire").as_deref(),
+        Some("route:r-wire")
+    );
+    assert_eq!(workbook.route_handle("route:nope"), None);
+    assert_eq!(workbook.route_handle("routes/app"), None);
+}
+
+#[test]
+fn self_constructed_routes_are_marked_only_when_the_implementer_pushes_directly() {
+    use project_graph::{
+        BuildUnit, Endpoint, Fact, FactKind, Hop, Item, ItemKind, Module, Route, Support, UnitId,
+        Visibility,
+    };
+    let mut graph = testing::graph();
+    for name in ["server", "worker"] {
+        graph.modules.insert(
+            ModuleId(name.into()),
+            Module {
+                name: name.into(),
+                root: format!("crates/{name}"),
+            },
+        );
+        graph.units.insert(
+            UnitId(format!("{name}/lib")),
+            BuildUnit {
+                module: ModuleId(name.into()),
+                target: "lib".into(),
+                settings: BTreeMap::new(),
+            },
+        );
+    }
+    let add_item = |graph: &mut ProjectGraph, id: &str, module: &str, name: &str, kind| {
+        graph.items.insert(
+            project_graph::ItemId(id.into()),
+            Item {
+                module: ModuleId(module.into()),
+                name: name.into(),
+                kind,
+                visibility: Visibility::Exported,
+                signature: None,
+                declaration: None,
+            },
+        );
+    };
+    add_item(
+        &mut graph,
+        "app::FakeStore",
+        "app",
+        "FakeStore",
+        ItemKind::Type,
+    );
+    add_item(&mut graph, "disk::new", "disk", "new", ItemKind::Function);
+    add_item(
+        &mut graph,
+        "server::new",
+        "server",
+        "new",
+        ItemKind::Function,
+    );
+    add_item(
+        &mut graph,
+        "worker::run",
+        "worker",
+        "run",
+        ItemKind::Function,
+    );
+
+    let it = |id: &str| Endpoint::Item(project_graph::ItemId(id.into()));
+    let add_fact = |graph: &mut ProjectGraph, id: &str, unit: &str, subject, kind, object| {
+        graph.facts.insert(
+            FactId(id.into()),
+            Fact {
+                unit: UnitId(format!("{unit}/lib")),
+                subject,
+                kind,
+                object,
+                site: None,
+            },
+        );
+    };
+    // app uses server and disk; server uses worker.
+    add_fact(
+        &mut graph,
+        "f-app-uses-server",
+        "app",
+        it("app::main"),
+        FactKind::Call(project_graph::Dispatch::Direct),
+        it("server::new"),
+    );
+    add_fact(
+        &mut graph,
+        "f-app-uses-disk",
+        "app",
+        it("app::main"),
+        FactKind::Call(project_graph::Dispatch::Direct),
+        it("disk::new"),
+    );
+    add_fact(
+        &mut graph,
+        "f-server-uses-worker",
+        "server",
+        it("server::new"),
+        FactKind::Call(project_graph::Dispatch::Direct),
+        it("worker::run"),
+    );
+    // Value moves.
+    add_fact(
+        &mut graph,
+        "f-self-construct",
+        "app",
+        it("app::main"),
+        FactKind::Construct,
+        it("app::FakeStore"),
+    );
+    add_fact(
+        &mut graph,
+        "f-app-pass-server",
+        "app",
+        it("app::main"),
+        FactKind::Pass,
+        it("server::new"),
+    );
+    add_fact(
+        &mut graph,
+        "f-server-pass-worker",
+        "server",
+        it("server::new"),
+        FactKind::Pass,
+        it("worker::run"),
+    );
+    add_fact(
+        &mut graph,
+        "f-disk-construct",
+        "disk",
+        it("disk::new"),
+        FactKind::Construct,
+        it("disk::DiskStore"),
+    );
+    add_fact(
+        &mut graph,
+        "f-disk-return-app",
+        "app",
+        it("disk::new"),
+        FactKind::Return,
+        it("app::main"),
+    );
+
+    let mk_route = |origin, hops: Vec<(Endpoint, &str)>| Route {
+        use_sites: vec![],
+        origin,
+        hops: hops
+            .into_iter()
+            .map(|(to, fact)| Hop {
+                to,
+                facts: vec![FactId(fact.into())],
+                support: Support::Established,
+            })
+            .collect(),
+        end: RouteEnd::ReachedUse,
+    };
+    // 1. Self-constructed 2-module route: app::FakeStore -> app::main -> server::new.
+    graph.routes.insert(
+        RouteId("r-self-2".into()),
+        mk_route(
+            it("app::FakeStore"),
+            vec![
+                (it("app::main"), "f-self-construct"),
+                (it("server::new"), "f-app-pass-server"),
+            ],
+        ),
+    );
+    // 2. Self-constructed 3-module route: app::FakeStore -> app::main -> server::new -> worker::run.
+    graph.routes.insert(
+        RouteId("r-self-3".into()),
+        mk_route(
+            it("app::FakeStore"),
+            vec![
+                (it("app::main"), "f-self-construct"),
+                (it("server::new"), "f-app-pass-server"),
+                (it("worker::run"), "f-server-pass-worker"),
+            ],
+        ),
+    );
+    // 3. Receiver-pulled factory route (Docker pattern): disk::DiskStore -> disk::new -> app::main (return) -> server::new.
+    graph.routes.insert(
+        RouteId("r-pulled".into()),
+        mk_route(
+            it("disk::DiskStore"),
+            vec![
+                (it("disk::new"), "f-disk-construct"),
+                (it("app::main"), "f-disk-return-app"),
+                (it("server::new"), "f-app-pass-server"),
+            ],
+        ),
+    );
+
+    let workbook = present(
+        &graph,
+        &Presentation {
+            page_size: 10,
+            source: &ByteOffsets,
+            command: Some("sst eval"),
+            clusters: &ClusterPlan::proposed(),
+        },
+    );
+    assert_eq!(
+        workbook.refs["route:r-self-2"].self_constructed,
+        Some(SelfConstructed {
+            origin: "app".into(),
+            receiver: "server".into(),
+            first_step_facts: vec!["fact:f-app-pass-server".into()],
+            passes_on: false,
+        })
+    );
+    assert_eq!(
+        workbook.refs["route:r-self-3"].self_constructed,
+        Some(SelfConstructed {
+            origin: "app".into(),
+            receiver: "server".into(),
+            first_step_facts: vec!["fact:f-app-pass-server".into()],
+            passes_on: true,
+        })
+    );
+    assert_eq!(workbook.refs["route:r-pulled"].self_constructed, None);
+    assert_eq!(workbook.refs["route:r-wire"].self_constructed, None);
+}

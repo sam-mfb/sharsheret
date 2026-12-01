@@ -454,3 +454,183 @@ fn help_and_instructions_mention_reopen() {
     assert!(text.contains("reopen <routes piece> [--reason <text>]"));
     assert!(text.contains("undo it with `reopen`"));
 }
+
+#[test]
+fn commands_accept_routes_by_the_id_map_toml_shows() {
+    let mut graph = fixture::graph();
+    let write = graph.routes[&project_graph::RouteId("r-write".into())].clone();
+    graph
+        .routes
+        .insert(project_graph::RouteId("route:8151".into()), write);
+    let session = Session::of(&graph);
+
+    // Rust-style map.toml ID (`route:8151` for workbook handle `route:route:8151`).
+    let (outcome, shown) = session.run(&["show", "route:8151"]);
+    assert_eq!(outcome, Outcome::Done);
+    assert!(shown.starts_with("route:route:8151\n"), "{shown}");
+
+    let (outcome, text) = session.run(&["skip-route", "route:8151", "--reason", "Plumbing."]);
+    assert_eq!(outcome, Outcome::Done);
+    assert_eq!(text, "Recorded route:route:8151 as set aside.\n");
+
+    let (outcome, text) = session.run(&["reopen", "route:8151"]);
+    assert_eq!(outcome, Outcome::Done);
+    assert_eq!(text, "Recorded the reopening of route:route:8151.\n");
+
+    assert!(matches!(
+        session.fail(&["reopen", "route:8151", "--reason", "Plumbing."]),
+        CommandError::Usage(_)
+    ));
+
+    let (outcome, text) = session.run(&[
+        "relate",
+        "routes/app",
+        "--kind",
+        "incidental",
+        "--reason",
+        "Writes a file.",
+        "--cite",
+        "route:8151",
+    ]);
+    assert_eq!(outcome, Outcome::Done);
+    assert_eq!(text, "Recorded relationship routes/app#1.\n");
+    let (_, piece) = session.run(&["show", "routes/app"]);
+    assert!(
+        piece.contains("citing route:route:8151."),
+        "stored under the canonical handle: {piece}"
+    );
+
+    // TypeScript/fixture-style map.toml ID (`r-write` for workbook handle `route:r-write`).
+    let (outcome, shown) = session.run(&["show", "r-write"]);
+    assert_eq!(outcome, Outcome::Done);
+    assert!(shown.starts_with("route:r-write\n"), "{shown}");
+    assert_eq!(
+        session
+            .run(&["skip-route", "r-write", "--reason", "Skip."])
+            .0,
+        Outcome::Done
+    );
+    let (outcome, text) = session.run(&["reopen", "r-write"]);
+    assert_eq!(outcome, Outcome::Done);
+    assert_eq!(text, "Recorded the reopening of route:r-write.\n");
+}
+
+#[test]
+fn relate_and_check_warn_when_full_injection_starts_at_the_implementers_construction() {
+    use project_graph::{
+        BuildUnit, Dispatch, Endpoint, Fact, FactId, FactKind, Hop, Item, ItemId, ItemKind, Module,
+        ModuleId, Route, RouteEnd, RouteId, Support, UnitId, Visibility,
+    };
+    let mut graph = fixture::graph();
+    graph.modules.insert(
+        ModuleId("server".into()),
+        Module {
+            name: "server".into(),
+            root: "crates/server".into(),
+        },
+    );
+    graph.units.insert(
+        UnitId("server/lib".into()),
+        BuildUnit {
+            module: ModuleId("server".into()),
+            target: "lib".into(),
+            settings: Default::default(),
+        },
+    );
+    graph.items.insert(
+        ItemId("app::FakeStore".into()),
+        Item {
+            module: ModuleId("app".into()),
+            name: "FakeStore".into(),
+            kind: ItemKind::Type,
+            visibility: Visibility::Exported,
+            signature: None,
+            declaration: None,
+        },
+    );
+    graph.items.insert(
+        ItemId("server::new".into()),
+        Item {
+            module: ModuleId("server".into()),
+            name: "new".into(),
+            kind: ItemKind::Function,
+            visibility: Visibility::Exported,
+            signature: None,
+            declaration: None,
+        },
+    );
+    let it = |id: &str| Endpoint::Item(ItemId(id.into()));
+    for (id, subject, kind, object) in [
+        (
+            "f-app-server",
+            it("app::main"),
+            FactKind::Call(Dispatch::Direct),
+            it("server::new"),
+        ),
+        (
+            "f-self-construct",
+            it("app::main"),
+            FactKind::Construct,
+            it("app::FakeStore"),
+        ),
+        (
+            "f-app-pass",
+            it("app::main"),
+            FactKind::Pass,
+            it("server::new"),
+        ),
+    ] {
+        graph.facts.insert(
+            FactId(id.into()),
+            Fact {
+                unit: UnitId("app/lib".into()),
+                subject,
+                kind,
+                object,
+                site: None,
+            },
+        );
+    }
+    graph.routes.insert(
+        RouteId("r-self".into()),
+        Route {
+            use_sites: vec![],
+            origin: it("app::FakeStore"),
+            hops: vec![
+                Hop {
+                    to: it("app::main"),
+                    facts: vec![FactId("f-self-construct".into())],
+                    support: Support::Established,
+                },
+                Hop {
+                    to: it("server::new"),
+                    facts: vec![FactId("f-app-pass".into())],
+                    support: Support::Established,
+                },
+            ],
+            end: RouteEnd::ReachedUse,
+        },
+    );
+    let session = Session::of(&graph);
+    let (outcome, text) = session.run(&[
+        "relate",
+        "routes/app+server",
+        "--kind",
+        "full-injection",
+        "--reason",
+        "app hands FakeStore to server.",
+        "--cite",
+        "r-self",
+    ]);
+    assert_eq!(outcome, Outcome::Done);
+    assert!(
+        text.contains("Warning (relationship routes/app+server#1): route:r-self starts at app's own construction"),
+        "{text}"
+    );
+    let (outcome, check_out) = session.run(&["check"]);
+    assert_eq!(outcome, Outcome::Done);
+    assert!(check_out.contains("0 problems, 1 warnings;"), "{check_out}");
+    let (outcome, submit_out) = session.run(&["submit"]);
+    assert_eq!(outcome, Outcome::Done, "{submit_out}");
+    assert!(submit_out.contains("Submitted."), "{submit_out}");
+}

@@ -90,7 +90,10 @@ pub fn run(
         "reopen" => {
             let target = args.required_positional("a route handle or routes piece")?;
             let reason = args.optional("--reason")?;
-            if target.starts_with("route:") {
+            let is_piece = workbook.piece(&PieceId(target.clone())).is_some();
+            if !is_piece
+                && (target.starts_with("route:") || workbook.route_handle(&target).is_some())
+            {
                 if reason.is_some() {
                     return Err(CommandError::Usage(
                         "give --reason with a routes piece, not a route handle".into(),
@@ -171,6 +174,7 @@ pub fn help(command: &str) -> String {
                              reason, or every set-aside route of the piece
   check                      list every problem and warning
   submit                     check, then mark the answers as finished
+Routes may be named by their workbook handle (route:<id>) or by the route ID shown in map.toml.
 Each answer is checked when it is recorded. A problem refuses it; a warning keeps it.",
         c = command
     )
@@ -299,12 +303,20 @@ fn show(
         None => 1,
     };
     args.finish()?;
-    if let Some(info) = workbook.refs.get(&target) {
+    let handle = if workbook.refs.contains_key(&target) {
+        Some(target.clone())
+    } else if workbook.piece(&PieceId(target.clone())).is_none() {
+        workbook.route_handle(&target)
+    } else {
+        None
+    };
+    if let Some(handle) = handle {
+        let info = &workbook.refs[&handle];
         let lines: Vec<&str> = info.detail.lines().collect();
         let pages: Vec<&[&str]> = lines.chunks(HANDLE_PAGE_LINES).collect();
         let Some(shown) = pages.get(page - 1) else {
             return Err(CommandError::Usage(format!(
-                "{target} has {} pages",
+                "{handle} has {} pages",
                 pages.len()
             )));
         };
@@ -312,7 +324,7 @@ fn show(
         if pages.len() > 1 {
             writeln!(
                 out,
-                "(page {page} of {}; `show {target} --page N` shows another)",
+                "(page {page} of {}; `show {handle} --page N` shows another)",
                 pages.len()
             )?;
         }
