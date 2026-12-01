@@ -85,6 +85,26 @@ pub struct RefInfo {
     /// than a piece lists. Pieces show it in place of `detail`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub summary: Option<String>,
+    /// Set for a route whose first hop stays in the origin module (the
+    /// implementer constructing or coercing its own item) and whose first
+    /// cross-module step is pushed by that origin module into another module
+    /// rather than pulled by the receiver.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub self_constructed: Option<SelfConstructed>,
+}
+
+/// The first cross-module step of a route that starts at the implementer's own
+/// construction and pushes the value directly into another module.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SelfConstructed {
+    /// The origin module (the implementer).
+    pub origin: String,
+    /// The first other module the route enters.
+    pub receiver: String,
+    /// The fact handles of that first cross-module hop.
+    pub first_step_facts: Vec<String>,
+    /// Whether the route crosses into another module again after `receiver`.
+    pub passes_on: bool,
 }
 
 impl RefInfo {
@@ -219,7 +239,8 @@ pub fn present(graph: &ProjectGraph, presentation: &Presentation) -> Workbook {
         presentation.command,
         presentation.clusters,
     );
-    let refs = refs(graph, &text);
+    let uses = uses(graph);
+    let refs = refs(graph, &uses, &text);
     let groups = route_groups(graph);
 
     let piece_of: BTreeMap<RouteId, String> = groups
@@ -279,7 +300,7 @@ pub fn present(graph: &ProjectGraph, presentation: &Presentation) -> Workbook {
             .collect(),
         refs,
         fixed_clusters: presentation.clusters.fixed_names(),
-        uses: uses(graph),
+        uses,
     }
 }
 
@@ -355,7 +376,11 @@ fn route_handle(route: &RouteId) -> String {
     format!("route:{}", route.0)
 }
 
-fn refs(graph: &ProjectGraph, text: &render::Renderer) -> BTreeMap<String, RefInfo> {
+fn refs(
+    graph: &ProjectGraph,
+    uses: &BTreeMap<String, BTreeMap<String, String>>,
+    text: &render::Renderer,
+) -> BTreeMap<String, RefInfo> {
     let mut refs = BTreeMap::new();
     for (id, item) in &graph.items {
         refs.insert(
@@ -365,6 +390,7 @@ fn refs(graph: &ProjectGraph, text: &render::Renderer) -> BTreeMap<String, RefIn
                 fact_kinds: BTreeSet::new(),
                 detail: text.item_detail(id),
                 summary: None,
+                self_constructed: None,
             },
         );
     }
@@ -380,6 +406,7 @@ fn refs(graph: &ProjectGraph, text: &render::Renderer) -> BTreeMap<String, RefIn
                 fact_kinds: BTreeSet::from([fact_kind_slug(&fact.kind).to_string()]),
                 detail: text.fact_detail(id),
                 summary: None,
+                self_constructed: None,
             },
         );
     }
@@ -404,10 +431,81 @@ fn refs(graph: &ProjectGraph, text: &render::Renderer) -> BTreeMap<String, RefIn
                 summary: Some(text.route_detail(id, render::Length::Summary))
                     .filter(|summary| *summary != detail),
                 detail,
+                self_constructed: self_constructed(graph, uses, route),
             },
         );
     }
     refs
+}
+
+/// If `route` starts in a project module, stays in that module on its first
+/// hop (constructing or coercing its own item), and its first cross-module
+/// step pushes the value into another project module rather than the receiver
+/// pulling it from the implementer, returns the details of that step.
+fn self_constructed(
+    graph: &ProjectGraph,
+    uses: &BTreeMap<String, BTreeMap<String, String>>,
+    route: &project_graph::Route,
+) -> Option<SelfConstructed> {
+    let origin = endpoint_module(graph, &route.origin).filter(|m| graph.modules.contains_key(m))?;
+    let first_hop = route.hops.first()?;
+    let first_hop_module =
+        endpoint_module(graph, &first_hop.to).filter(|m| graph.modules.contains_key(m))?;
+    if first_hop_module != origin {
+        return None;
+    }
+    let mut sender = Some(origin.clone());
+    let mut first_cross: Option<(ModuleId, Vec<String>)> = None;
+    for hop in &route.hops {
+        let to = endpoint_module(graph, &hop.to).filter(|m| graph.modules.contains_key(m));
+        if let (Some(from), Some(to_mod)) = (&sender, &to)
+            && from != to_mod
+        {
+            if let Some((receiver, first_step_facts)) = first_cross {
+                return Some(SelfConstructed {
+                    origin: origin.0,
+                    receiver: receiver.0,
+                    first_step_facts,
+                    passes_on: true,
+                });
+            }
+            // Match map-builder's link rule: if the receiver uses the sender
+            // (or pulls via read/return with no use fact either way), the
+            // receiver wired the implementation from its implementer.
+            let receiver_uses_sender = uses
+                .get(&to_mod.0)
+                .is_some_and(|used| used.contains_key(&from.0));
+            let sender_uses_receiver = uses
+                .get(&from.0)
+                .is_some_and(|used| used.contains_key(&to_mod.0));
+            let read_or_return = hop.facts.iter().any(|id| {
+                graph
+                    .facts
+                    .get(id)
+                    .is_some_and(|f| matches!(f.kind, FactKind::Read | FactKind::Return))
+            });
+            let pulled_by_receiver =
+                receiver_uses_sender || (!sender_uses_receiver && read_or_return);
+            if pulled_by_receiver {
+                return None;
+            }
+            let facts = hop
+                .facts
+                .iter()
+                .map(|id| format!("fact:{}", id.0))
+                .collect();
+            first_cross = Some((to_mod.clone(), facts));
+        } else if first_cross.is_none() && to.is_none() {
+            return None;
+        }
+        sender = to;
+    }
+    first_cross.map(|(receiver, first_step_facts)| SelfConstructed {
+        origin: origin.0,
+        receiver: receiver.0,
+        first_step_facts,
+        passes_on: false,
+    })
 }
 
 /// Groups routes by the first and last project modules along them. A route

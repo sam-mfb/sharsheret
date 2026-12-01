@@ -8,12 +8,14 @@
 //! - A hop that has a role of its own that moves something (wires,
 //!   full-injection, adapted-injection or supplies-input) gives that role.
 //! - Otherwise the route's own first such role decides, by the way the hop
-//!   joins its two modules. The route's first step between modules, when the
-//!   receiver uses the sender, is the receiver taking the implementation
-//!   from its implementer: wires, for a route judged with wires or an
-//!   injection. A step where the sender uses the receiver is the sender
-//!   passing something into the receiver: the route's injection or supplied
-//!   input. Any other step takes no role.
+//!   joins its two modules. For a route judged wires or full injection, the
+//!   first step out of the implementer's module is wires, whichever side
+//!   makes the call (receiver uses sender or sender uses receiver). For an
+//!   adapted injection, a first step where the receiver uses the sender is
+//!   wires, and a step where the sender uses the receiver is adapted
+//!   injection (as when an adapter's own route starts in the adapting
+//!   module). Later steps where the sender uses the receiver take the
+//!   route's injection or supplied input. Any other step takes no role.
 //!
 //! A dependency without a judgment becomes judged by these steps, resting on
 //! the routes they come from. A judged dependency keeps its role and gains
@@ -78,9 +80,10 @@ pub(crate) fn steps(routes: &BTreeMap<RouteId, MapRoute>) -> BTreeMap<Dependency
 fn step_role(route_role: &UseRole, link: &HopLink, first: bool) -> Option<UseRole> {
     match (route_role, link) {
         (
-            UseRole::Wires | UseRole::FullInjection | UseRole::AdaptedInjection,
-            HopLink::ReceiverUsesSender,
+            UseRole::Wires | UseRole::FullInjection,
+            HopLink::ReceiverUsesSender | HopLink::SenderUsesReceiver,
         ) if first => Some(UseRole::Wires),
+        (UseRole::AdaptedInjection, HopLink::ReceiverUsesSender) if first => Some(UseRole::Wires),
         (
             UseRole::FullInjection | UseRole::AdaptedInjection | UseRole::SuppliesInput,
             HopLink::SenderUsesReceiver,

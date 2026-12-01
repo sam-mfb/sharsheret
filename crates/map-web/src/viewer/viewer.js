@@ -117,7 +117,12 @@
       : { ...part, changes: part.update ? part.update.changes : [] });
     graph = { ...source, crates: source.crates.map(take), edges: source.edges.map(take), routes: source.routes.map(take) };
     // The arrows drawn: each keeps its edge's fields, with its own roles and ends.
-    graph.arrows = graph.edges.flatMap((e) => e.arrows.map((a) => ({ ...e, roles: a.roles, tail: a.tail, head: a.head })));
+    // Route proposals can change a wires arrow's direction between views even
+    // when the dependency itself is not updated.
+    graph.arrows = graph.edges.flatMap((e) => {
+      const list = (e.arrows_by_view && e.arrows_by_view[state.show]) || e.arrows;
+      return list.map((a) => ({ ...e, roles: a.roles, tail: a.tail, head: a.head }));
+    });
     crates = new Map(graph.crates.map((c) => [c.name, c]));
     // The view's groups, worked out by map-web from what this view shows.
     groupsOf = new Map(Object.entries((source.groups || {})[state.show] || {})

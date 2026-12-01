@@ -144,18 +144,32 @@ for (const step of Traces.stepsOf(route('injects'))) {{
 }
 
 #[test]
-fn a_route_that_starts_in_the_injecting_module_has_no_wiring_step() {
-    // The program p builds the implementation itself and injects it into
-    // a: the first step has the sender using the receiver, so it is the
-    // injection, as map-builder judges it, not wiring.
+fn a_route_starting_at_the_implementer_wires_its_first_step_while_adapters_keep_adapted_injection()
+{
+    // Program p builds its own implementation and hands it to a, which passes
+    // it unchanged to b: the first handoff is wires (even though p calls a),
+    // and only the later pass-on is full injection. An adapter's own route
+    // judged adapted injection keeps adapted injection on its first step.
     let out = run(&format!(
         "{ROUTE}
-const r = route('injects');
-r.origin = {{ module: 'p' }};
-r.hops = r.hops.slice(1);
-show(Traces.stepsOf(r));"
+const fromBuilder = (role) => {{
+  const r = route(role);
+  r.origin = {{ module: 'p' }};
+  r.hops = r.hops.slice(1);
+  return r;
+}};
+show(Traces.stepsOf(fromBuilder('injects')));
+show(Traces.stepsOf(fromBuilder('wires')));
+show(Traces.stepsOf(fromBuilder('adapts')));"
     ));
-    assert_eq!(out.trim(), "p>a:injects a>b:injects");
+    assert_eq!(
+        out.lines().collect::<Vec<_>>(),
+        [
+            "p>a:wires a>b:injects",
+            "p>a:wires",
+            "p>a:adapts a>b:adapts",
+        ]
+    );
 }
 
 #[test]
