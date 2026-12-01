@@ -5,11 +5,9 @@
 //! judgment or relationship with no citations, or a cluster that is not
 //! listed. A warning is kept with the answers for a reviewer: a module
 //! judgment whose citations never touch the module, a relationship that
-//! cites no route, a kind its evidence does not show, a `full-injection` on
-//! a route starting at the implementer's own construction without a `wires`
-//! judgment on its first step, a relationship using an `other:` role, a
-//! module that uses a module in a cluster listed above its own, or a
-//! recorded cluster list that a fixed list replaces.
+//! cites no route, a kind its evidence does not show, a relationship using
+//! an `other:` role, a module that uses a module in a cluster listed above
+//! its own, or a recorded cluster list that a fixed list replaces.
 //!
 //! The cluster list is the workbook's fixed list when it has one, and
 //! otherwise the list recorded in the clusters piece. Clusters run from top
@@ -70,10 +68,6 @@ pub enum Rule {
     CitationOffSubject,
     NoRouteCited,
     KindNotShown,
-    /// `full-injection` cites a route that starts at the implementer's own
-    /// construction and pushes directly to another module without that first
-    /// step being judged `wires`.
-    FullInjectionFromImplementer,
     /// One or more relationships use an `other:<name>` role.
     OtherRelationshipKind,
     /// A module uses a module whose cluster is listed above its own.
@@ -106,12 +100,6 @@ pub struct Assembled {
 pub fn review(workbook: &Workbook, answers: &Answers) -> Review {
     let mut review = Review::default();
     let clusters = cluster_list(workbook, answers);
-    let wired_facts: BTreeSet<&str> = answers
-        .values()
-        .flat_map(|piece| piece.relationships.values())
-        .filter(|rel| relationship_kind(&rel.kind) == Some(RelationshipKind::Wires))
-        .flat_map(|rel| rel.cite.iter().map(String::as_str))
-        .collect();
     for (piece_id, piece) in answers {
         let Some(found) = workbook.piece(piece_id) else {
             review.problem(
@@ -139,7 +127,7 @@ pub fn review(workbook: &Workbook, answers: &Answers) -> Review {
             );
         }
         for (id, relationship) in &piece.relationships {
-            check_relationship(workbook, id, relationship, &wired_facts, &mut review);
+            check_relationship(workbook, id, relationship, &mut review);
         }
         for (route, reason) in &piece.set_aside {
             let subject = Subject::SetAside(route.clone());
@@ -352,7 +340,7 @@ pub fn module_kind(text: &str) -> Option<ModuleKind> {
 pub const RELATIONSHIP_KINDS: &str = concat!(
     "   - direct-use: one module uses another's types, values or operations itself. Taking another module's type as a parameter type is direct use. Arrow: the module used -> its user.\n",
     "   - implements: one module implements a contract another defines. Arrow: the module that defines the contract -> the implementer.\n",
-    "   - wires: a module receives an implementation from the module that implements it, either by constructing it there or by having the implementer construct its own implementation and hand it over. Arrow: the implementer -> the module that receives the implementation.\n",
+    "   - wires: a module receives an implementation from the module that implements it, for example by constructing it there. Arrow: the implementer -> the module that receives the implementation.\n",
     "   - full-injection: a module injects an implementation into another module whole and unchanged, for example as a constructor argument. The injecting module got it by wiring it or from an earlier full injection. Who defines the contract does not matter; often neither module does. When the receiving module also uses the implementation itself, record direct-use as well. Arrow: the module that injects -> the module that receives it.\n",
     "   - adapted-injection: a module adapts an implementation it got, for example by wrapping it to fit another contract, and injects the adapted one into another module. Show which method the receiver uses and what that method does with the implementation. Arrow: the module that adapts and injects -> the module that receives the adapted implementation.\n",
     "   - supplies-input: a module passes a value it obtained, such as one another module returned, into another module. Passing an implementation is wires or an injection instead. Arrow: the module that passes the value -> the module that receives it.\n",
@@ -361,11 +349,7 @@ pub const RELATIONSHIP_KINDS: &str = concat!(
     "\n",
     "   Multi-hop routes are grouped under their first and last modules even when those two modules never name each other. When a program obtains an implementation from an implementer and passes it unchanged into another module (directly or through intermediate modules), that is wires followed by full-injection, not an other role. Judge that route as full-injection: the map gives the first step from the implementer to the wiring module wires, and each unchanged handoff full-injection. Judge a route that stops at the wiring module without passing the implementation on as wires.\n",
     "\n",
-    "   Example: `disk` implements `store`'s contract, `app` constructs `disk::DiskStore` and passes it unchanged to `server`, and `server` passes it unchanged to `worker`. The route `disk -> app -> server -> worker` appears in `routes/disk+worker` even though `disk` and `worker` never name each other. Judge it `full-injection`, not `other:...`: on the map, `disk -> app` is `wires`, `app -> server` is `full-injection`, and `server -> worker` is `full-injection`. A route `disk -> app` where `app` constructs `DiskStore` without passing it further is `wires`.\n",
-    "\n",
-    "   When a module constructs its own implementation and hands it directly to another module, that first cross-module step is wires, not full-injection: the implementer did not obtain the implementation from another module. Full-injection applies only when a receiving module passes the implementation on unchanged to a later module.\n",
-    "\n",
-    "   Example: `app` defines `FakeStore` (implementing `store`'s contract), constructs it inside `app`, and passes it to `server`, which passes it unchanged to `worker`. For a route ending in `server` (`app -> app -> server`), judge it `wires`, not `full-injection`. For a route continuing to `worker` (`app -> app -> server -> worker`), judge the first handoff (`app -> server`, citing its handoff fact) as `wires` and the later unchanged pass-on (`server -> worker`, citing the route) as `full-injection`."
+    "   Example: `disk` implements `store`'s contract, `app` constructs `disk::DiskStore` and passes it unchanged to `server`, and `server` passes it unchanged to `worker`. The route `disk -> app -> server -> worker` appears in `routes/disk+worker` even though `disk` and `worker` never name each other. Judge it `full-injection`, not `other:...`: on the map, `disk -> app` is `wires`, `app -> server` is `full-injection`, and `server -> worker` is `full-injection`. A route `disk -> app` where `app` constructs `DiskStore` without passing it further is `wires`."
 );
 
 pub fn relationship_kind(text: &str) -> Option<RelationshipKind> {
@@ -563,7 +547,6 @@ fn check_relationship(
     workbook: &Workbook,
     id: &str,
     relationship: &RelationshipAnswer,
-    wired_facts: &BTreeSet<&str>,
     review: &mut Review,
 ) {
     let subject = Subject::Relationship(id.into());
@@ -604,47 +587,10 @@ fn check_relationship(
         .any(|(_, info)| info.fact_kinds.contains("implements"));
     if implements && !resolved.is_empty() && !shows_implements {
         review.warning(
-            subject.clone(),
+            subject,
             Rule::KindNotShown,
             "implements is claimed but no cited evidence holds an implements fact".into(),
         );
-    }
-    if kind == Some(RelationshipKind::FullInjection) {
-        for (cited, info) in &resolved {
-            let Some(sc) = &info.self_constructed else {
-                continue;
-            };
-            if !sc.passes_on {
-                review.warning(
-                    subject.clone(),
-                    Rule::FullInjectionFromImplementer,
-                    format!(
-                        "{cited} starts at {}'s own construction and hands it directly to {}; the first handoff from the implementer is wires, not full-injection",
-                        sc.origin, sc.receiver
-                    ),
-                );
-            } else {
-                let first_step_wired = sc
-                    .first_step_facts
-                    .iter()
-                    .any(|fact| wired_facts.contains(fact.as_str()));
-                if !first_step_wired {
-                    let via = if sc.first_step_facts.is_empty() {
-                        String::new()
-                    } else {
-                        format!(" via {}", sc.first_step_facts.join(", "))
-                    };
-                    review.warning(
-                        subject.clone(),
-                        Rule::FullInjectionFromImplementer,
-                        format!(
-                            "{cited} starts at {}'s own construction, so its first step ({} -> {}{via}) is wires, not full-injection; judge that step as wires and keep full-injection for the later unchanged pass-on",
-                            sc.origin, sc.origin, sc.receiver
-                        ),
-                    );
-                }
-            }
-        }
     }
 }
 
