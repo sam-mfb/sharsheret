@@ -454,3 +454,63 @@ fn help_and_instructions_mention_reopen() {
     assert!(text.contains("reopen <routes piece> [--reason <text>]"));
     assert!(text.contains("undo it with `reopen`"));
 }
+
+#[test]
+fn commands_accept_routes_by_the_id_map_toml_shows() {
+    let mut graph = fixture::graph();
+    let write = graph.routes[&project_graph::RouteId("r-write".into())].clone();
+    graph
+        .routes
+        .insert(project_graph::RouteId("route:8151".into()), write);
+    let session = Session::of(&graph);
+
+    // Rust-style map.toml ID (`route:8151` for workbook handle `route:route:8151`).
+    let (outcome, shown) = session.run(&["show", "route:8151"]);
+    assert_eq!(outcome, Outcome::Done);
+    assert!(shown.starts_with("route:route:8151\n"), "{shown}");
+
+    let (outcome, text) = session.run(&["skip-route", "route:8151", "--reason", "Plumbing."]);
+    assert_eq!(outcome, Outcome::Done);
+    assert_eq!(text, "Recorded route:route:8151 as set aside.\n");
+
+    let (outcome, text) = session.run(&["reopen", "route:8151"]);
+    assert_eq!(outcome, Outcome::Done);
+    assert_eq!(text, "Recorded the reopening of route:route:8151.\n");
+
+    assert!(matches!(
+        session.fail(&["reopen", "route:8151", "--reason", "Plumbing."]),
+        CommandError::Usage(_)
+    ));
+
+    let (outcome, text) = session.run(&[
+        "relate",
+        "routes/app",
+        "--kind",
+        "incidental",
+        "--reason",
+        "Writes a file.",
+        "--cite",
+        "route:8151",
+    ]);
+    assert_eq!(outcome, Outcome::Done);
+    assert_eq!(text, "Recorded relationship routes/app#1.\n");
+    let (_, piece) = session.run(&["show", "routes/app"]);
+    assert!(
+        piece.contains("citing route:route:8151."),
+        "stored under the canonical handle: {piece}"
+    );
+
+    // TypeScript/fixture-style map.toml ID (`r-write` for workbook handle `route:r-write`).
+    let (outcome, shown) = session.run(&["show", "r-write"]);
+    assert_eq!(outcome, Outcome::Done);
+    assert!(shown.starts_with("route:r-write\n"), "{shown}");
+    assert_eq!(
+        session
+            .run(&["skip-route", "r-write", "--reason", "Skip."])
+            .0,
+        Outcome::Done
+    );
+    let (outcome, text) = session.run(&["reopen", "r-write"]);
+    assert_eq!(outcome, Outcome::Done);
+    assert_eq!(text, "Recorded the reopening of route:r-write.\n");
+}

@@ -220,7 +220,7 @@ fn apply(
                 kind,
                 cluster,
                 reason,
-                cite,
+                cite: normalize_citations(workbook, cite),
             };
             answers
                 .entry(piece.clone())
@@ -274,9 +274,14 @@ fn apply(
             }
             let entry = answers.entry(piece.clone()).or_default();
             let id = next_relationship(&piece, entry);
-            entry
-                .relationships
-                .insert(id.clone(), RelationshipAnswer { kind, reason, cite });
+            entry.relationships.insert(
+                id.clone(),
+                RelationshipAnswer {
+                    kind,
+                    reason,
+                    cite: normalize_citations(workbook, cite),
+                },
+            );
             Ok((piece, Subject::Relationship(id)))
         }
         Edit::Withdraw { relationship } => {
@@ -294,15 +299,18 @@ fn apply(
                 )),
             }
         }
-        Edit::SetAside { route, reason } => match workbook.piece_of_route(&route) {
-            Some(piece) => {
+        Edit::SetAside { route, reason } => match workbook.route_handle(&route) {
+            Some(canonical) => {
+                let piece = workbook
+                    .piece_of_route(&canonical)
+                    .expect("route_handle returns a route present in a piece");
                 let id = piece.id.clone();
                 answers
                     .entry(id.clone())
                     .or_default()
                     .set_aside
-                    .insert(route.clone(), reason);
-                Ok((id, Subject::SetAside(route)))
+                    .insert(canonical.clone(), reason);
+                Ok((id, Subject::SetAside(canonical)))
             }
             None => Err(refused(
                 Subject::SetAside(route.clone()),
@@ -338,17 +346,20 @@ fn apply(
             }
             Ok((piece, subject))
         }
-        Edit::ReopenRoute { route } => match workbook.piece_of_route(&route) {
-            Some(piece) => {
+        Edit::ReopenRoute { route } => match workbook.route_handle(&route) {
+            Some(canonical) => {
+                let piece = workbook
+                    .piece_of_route(&canonical)
+                    .expect("route_handle returns a route present in a piece");
                 let id = piece.id.clone();
                 let removed = answers
                     .get_mut(&id)
-                    .and_then(|entry| entry.set_aside.remove(&route));
+                    .and_then(|entry| entry.set_aside.remove(&canonical));
                 match removed {
-                    Some(_) => Ok((id, Subject::Reopened(route))),
+                    Some(_) => Ok((id, Subject::Reopened(canonical))),
                     None => Err(refused(
-                        Subject::SetAside(route.clone()),
-                        format!("{route} is not set aside"),
+                        Subject::SetAside(canonical.clone()),
+                        format!("{canonical} is not set aside"),
                     )),
                 }
             }
@@ -405,6 +416,21 @@ fn apply(
 /// Accepts a module given either as its identifier or as its handle.
 fn strip_module(module: &str) -> String {
     module.strip_prefix("module:").unwrap_or(module).to_string()
+}
+
+/// Resolves any cited route written by its graph / `map.toml` identifier
+/// (such as `route:8151` when the workbook handle is `route:route:8151`) to
+/// its canonical workbook handle; other citations stay as written.
+fn normalize_citations(workbook: &Workbook, cite: Vec<String>) -> Vec<String> {
+    cite.into_iter()
+        .map(|text| {
+            if workbook.refs.contains_key(&text) {
+                text
+            } else {
+                workbook.route_handle(&text).unwrap_or(text)
+            }
+        })
+        .collect()
 }
 
 /// The next free identifier in a piece, such as `routes/a+b#3`.

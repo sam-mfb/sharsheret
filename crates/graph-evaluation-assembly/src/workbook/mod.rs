@@ -195,6 +195,21 @@ impl Workbook {
             _ => false,
         })
     }
+
+    /// Resolves a route written either as its workbook handle (`route:<id>`)
+    /// or as its graph / `map.toml` identifier (`<id>`, such as `route:8151`
+    /// when the workbook handle is `route:route:8151`) to the canonical
+    /// workbook handle.
+    pub fn route_handle(&self, text: &str) -> Option<String> {
+        if self.piece_of_route(text).is_some() {
+            return Some(text.to_string());
+        }
+        let prefixed = format!("route:{text}");
+        if self.piece_of_route(&prefixed).is_some() {
+            return Some(prefixed);
+        }
+        None
+    }
 }
 
 pub fn present(graph: &ProjectGraph, presentation: &Presentation) -> Workbook {

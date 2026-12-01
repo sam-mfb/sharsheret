@@ -637,6 +637,87 @@ fn a_pieces_set_aside_routes_can_be_reopened_by_reason_or_all_at_once() {
     );
 }
 
+#[test]
+fn edits_accept_map_route_ids_and_store_canonical_workbook_handles() {
+    let mut graph = testing::graph();
+    let write = graph.routes[&project_graph::RouteId("r-write".into())].clone();
+    graph
+        .routes
+        .insert(project_graph::RouteId("route:8151".into()), write);
+    let workbook = present(
+        &graph,
+        &Presentation {
+            page_size: 10,
+            source: &ByteOffsets,
+            command: Some("sst eval"),
+            clusters: &ClusterPlan::proposed(),
+        },
+    );
+
+    // Set aside using the map.toml ID (`route:8151`), stored as `route:route:8151`.
+    let set = record(
+        &workbook,
+        &Answers::new(),
+        Edit::SetAside {
+            route: "route:8151".into(),
+            reason: "Plumbing.".into(),
+        },
+    )
+    .unwrap();
+    assert_eq!(set.subject, Subject::SetAside("route:route:8151".into()));
+    assert!(
+        set.answers[&PieceId("routes/app".into())]
+            .set_aside
+            .contains_key("route:route:8151")
+    );
+
+    // Reopen using the map.toml ID (`route:8151`).
+    let reopened = record(
+        &workbook,
+        &set.answers,
+        Edit::ReopenRoute {
+            route: "route:8151".into(),
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        reopened.subject,
+        Subject::Reopened("route:route:8151".into())
+    );
+    assert!(
+        reopened.answers[&PieceId("routes/app".into())]
+            .set_aside
+            .is_empty()
+    );
+
+    // Relate and Judge accept `route:8151` and normalize citations to `route:route:8151`.
+    let related = record(
+        &workbook,
+        &reopened.answers,
+        Edit::Relate {
+            piece: PieceId("routes/app".into()),
+            kind: "incidental".into(),
+            reason: "File write.".into(),
+            cite: vec!["route:8151".into()],
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        related.answers[&PieceId("routes/app".into())].relationships["routes/app#1"].cite,
+        ["route:route:8151"]
+    );
+    let judged = record(
+        &workbook,
+        &related.answers,
+        judge("app", "Program", &["route:8151"]),
+    )
+    .unwrap();
+    assert!(matches!(
+        &judged.answers[&PieceId::module("app")].modules["app"],
+        ModuleAnswer::Judged { cite, .. } if cite == &["route:route:8151"]
+    ));
+}
+
 fn rules(findings: &[Finding]) -> Vec<Rule> {
     findings.iter().map(|f| f.rule).collect()
 }

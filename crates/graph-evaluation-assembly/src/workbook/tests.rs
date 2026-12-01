@@ -393,3 +393,39 @@ fn an_empty_blank_or_repeating_list_cannot_be_fixed() {
         .collect();
     assert_eq!(names, ["Program", "Base"]);
 }
+
+#[test]
+fn route_handle_resolves_both_workbook_handles_and_map_route_ids() {
+    let mut graph = testing::graph();
+    let wire = graph.routes[&RouteId("r-wire".into())].clone();
+    graph.routes.insert(RouteId("route:8151".into()), wire);
+    let workbook = present(
+        &graph,
+        &Presentation {
+            page_size: 10,
+            source: &ByteOffsets,
+            command: Some("sst eval"),
+            clusters: &ClusterPlan::proposed(),
+        },
+    );
+    // Rust-style IDs (`route:8151` in map.toml, `route:route:8151` in workbook).
+    assert_eq!(
+        workbook.route_handle("route:route:8151").as_deref(),
+        Some("route:route:8151")
+    );
+    assert_eq!(
+        workbook.route_handle("route:8151").as_deref(),
+        Some("route:route:8151")
+    );
+    // TypeScript/fixture-style IDs (`r-wire` in map.toml, `route:r-wire` in workbook).
+    assert_eq!(
+        workbook.route_handle("route:r-wire").as_deref(),
+        Some("route:r-wire")
+    );
+    assert_eq!(
+        workbook.route_handle("r-wire").as_deref(),
+        Some("route:r-wire")
+    );
+    assert_eq!(workbook.route_handle("route:nope"), None);
+    assert_eq!(workbook.route_handle("routes/app"), None);
+}
