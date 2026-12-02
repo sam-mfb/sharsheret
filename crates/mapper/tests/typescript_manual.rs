@@ -139,8 +139,8 @@ fn with_agent_wait_one_run_waits_for_the_answers() {
 fn a_typescript_project_is_mapped_after_its_workbook_is_answered() {
     let dir = scratch("two-runs");
     let workbook = dir.join("workbook").display().to_string();
-    let out = dir.join("map.toml");
-    let page = dir.join("map.html");
+    let out = dir.join("nested/maps/map.toml");
+    let page = dir.join("nested/pages/map.html");
     let map_args = map_args(&workbook, &out, &["--page", &page.display().to_string()]);
 
     let first = sst(&map_args);

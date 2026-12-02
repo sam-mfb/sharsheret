@@ -28,6 +28,8 @@ pub enum DraftCommand {
 /// running it.
 pub trait DraftFiles {
     fn read(&self, path: &Path) -> std::io::Result<String>;
+    /// Writes `text` to the file at `path`, creating any missing parent
+    /// folders and replacing what was there.
     fn write(&mut self, path: &Path, text: &str) -> std::io::Result<()>;
     fn note(&mut self, message: &str);
 }
