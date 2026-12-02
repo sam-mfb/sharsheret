@@ -182,6 +182,9 @@ pub const EXCERPT_LINES: usize = 40;
 pub struct Installed {
     /// The Claude API key for `--evaluator llm`, if one was given.
     pub anthropic_api_key: Option<String>,
+    /// Machine-specific local paths (such as the user's home directory) to
+    /// refuse in manual evaluation answers.
+    pub local_paths: Vec<String>,
 }
 
 impl Implementations for Installed {
@@ -247,6 +250,7 @@ impl Implementations for Installed {
                         page_size: WORKBOOK_PAGE_SIZE,
                         command: eval_command(workbook),
                         clusters,
+                        local_paths: self.local_paths.clone(),
                     },
                 )))
             }

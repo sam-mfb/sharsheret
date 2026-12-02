@@ -721,3 +721,103 @@ fn edits_accept_map_route_ids_and_store_canonical_workbook_handles() {
 fn rules(findings: &[Finding]) -> Vec<Rule> {
     findings.iter().map(|f| f.rule).collect()
 }
+
+#[test]
+fn edits_refuse_local_paths_and_expanded_variables_including_skip_rest_while_reopen_cleans_up() {
+    let workbook = workbook();
+    let local_paths = vec!["/srv/wb".to_string(), "/Users/sam".to_string()];
+    let expanded_path = "Reads /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin.";
+
+    let base = record_with_local_paths(
+        &workbook,
+        &Answers::new(),
+        Edit::Clusters(vec!["Program".into(), "Storage".into()]),
+        &local_paths,
+    )
+    .unwrap()
+    .answers;
+
+    // Judge refuses local paths in concern and reason.
+    let bad_concern = record_with_local_paths(
+        &workbook,
+        &base,
+        Edit::Judge {
+            module: "disk".into(),
+            concern: "Stores files under /home/devuser/data.".into(),
+            kind: "effect".into(),
+            cluster: "Storage".into(),
+            reason: "Clean reason.".into(),
+            cite: vec!["route:r-impl".into()],
+        },
+        &local_paths,
+    )
+    .unwrap_err();
+    assert_eq!(rules(&bad_concern.problems), [Rule::LocalPathInText]);
+    assert!(bad_concern.problems[0].message.contains("--concern-file -"));
+
+    let bad_reason = record_with_local_paths(
+        &workbook,
+        &base,
+        Edit::Judge {
+            module: "disk".into(),
+            concern: "Clean concern.".into(),
+            kind: "effect".into(),
+            cluster: "Storage".into(),
+            reason: expanded_path.into(),
+            cite: vec!["route:r-impl".into()],
+        },
+        &local_paths,
+    )
+    .unwrap_err();
+    assert_eq!(rules(&bad_reason.problems), [Rule::LocalPathInText]);
+    assert!(bad_reason.problems[0].message.contains("--reason-file -"));
+
+    // Defer, Relate, SetAside, SetAsideRest, and Clusters refuse local paths.
+    for edit in [
+        Edit::Defer {
+            module: "store".into(),
+            reason: "See /srv/wb/pieces.".into(),
+        },
+        Edit::Relate {
+            piece: PieceId("routes/app+disk".into()),
+            kind: "direct-use".into(),
+            reason: expanded_path.into(),
+            cite: vec!["route:r-wire".into()],
+        },
+        Edit::SetAside {
+            route: "route:r-write".into(),
+            reason: "From /Users/sam/project.".into(),
+        },
+        Edit::SetAsideRest {
+            piece: PieceId("routes/app".into()),
+            reason: "From /tmp/scratch/foo.".into(),
+        },
+        Edit::Clusters(vec!["Program".into(), "/workspace/app".into()]),
+    ] {
+        let err = record_with_local_paths(&workbook, &base, edit, &local_paths).unwrap_err();
+        assert_eq!(rules(&err.problems), [Rule::LocalPathInText]);
+    }
+
+    // An existing polluted set-aside entry can still be reopened by its exact reason.
+    let mut polluted = base.clone();
+    polluted
+        .entry(PieceId("routes/app".into()))
+        .or_default()
+        .set_aside
+        .insert("route:r-write".into(), expanded_path.into());
+    let cleaned = record_with_local_paths(
+        &workbook,
+        &polluted,
+        Edit::ReopenPiece {
+            piece: PieceId("routes/app".into()),
+            reason: Some(expanded_path.into()),
+        },
+        &local_paths,
+    )
+    .unwrap();
+    assert!(
+        cleaned.answers[&PieceId("routes/app".into())]
+            .set_aside
+            .is_empty()
+    );
+}

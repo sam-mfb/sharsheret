@@ -62,6 +62,9 @@ pub struct Settings {
     /// Whether the clusters are fixed in advance, and each module's earlier
     /// cluster. The workbook records the fixed list for the answer commands.
     pub clusters: ClusterPlan,
+    /// Machine-specific local paths (such as the user's home directory) to
+    /// refuse in answer text, in addition to the workbook's own folder.
+    pub local_paths: Vec<String>,
 }
 
 pub struct ManualEvaluator {
@@ -140,7 +143,8 @@ impl GraphEvaluator for ManualEvaluator {
             )));
         }
         let answers = self.store.load_answers().map_err(store_failed)?;
-        match checking::assemble(&workbook, &answers) {
+        let local_paths = commands::effective_local_paths(&location, &self.settings.local_paths);
+        match checking::assemble_with_local_paths(&workbook, &answers, &local_paths) {
             Ok(assembled) => Ok(assembled.evaluation),
             Err(problems) => Err(failed(format!(
                 "the submitted answers at {location} have problems:\n{}",

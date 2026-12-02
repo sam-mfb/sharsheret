@@ -9,7 +9,7 @@ use crate::checking::{self, Finding, Progress};
 use crate::store::{StoreError, WorkbookStore};
 use crate::workbook::{PieceId, PieceSubject, Workbook};
 use args::Args;
-use std::io::Write;
+use std::io::{Read, Write};
 
 /// How a command ended, other than by failing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -25,19 +25,36 @@ pub enum CommandError {
     Usage(String),
     #[error("there is no workbook at {0}")]
     NoWorkbook(String),
+    #[error("{0}")]
+    Input(String),
     #[error(transparent)]
     Store(#[from] StoreError),
     #[error("could not write the output: {0}")]
     Output(#[from] std::io::Error),
 }
 
-/// Runs one command. `command` is how the reader invokes these commands,
-/// for help text, such as `sst eval`.
+/// Runs one command with empty standard input and no extra local paths.
+/// `command` is how the reader invokes these commands, for help text, such as
+/// `sst eval`.
 pub fn run(
     command: &str,
     arguments: &[String],
     store: &dyn WorkbookStore,
     out: &mut dyn Write,
+) -> Result<Outcome, CommandError> {
+    run_with_io(command, arguments, store, &mut std::io::empty(), out, &[])
+}
+
+/// Runs one command, reading `-` text flags from `input` and also refusing any
+/// local paths in `local_paths` (such as the user's home directory) in
+/// addition to the workbook's own folder.
+pub fn run_with_io(
+    command: &str,
+    arguments: &[String],
+    store: &dyn WorkbookStore,
+    input: &mut dyn Read,
+    out: &mut dyn Write,
+    local_paths: &[String],
 ) -> Result<Outcome, CommandError> {
     let mut args = Args::new(arguments);
     let Some(name) = args.next_positional() else {
@@ -52,55 +69,106 @@ pub fn run(
         .load_workbook()?
         .ok_or_else(|| CommandError::NoWorkbook(store.location()))?;
     let answers = store.load_answers()?;
+    let effective_paths = effective_local_paths(&store.location(), local_paths);
     let edit = match name.as_str() {
         "index" => return index(&workbook, &answers, &mut args, out),
         "show" => return show(&workbook, &answers, &mut args, out),
-        "check" => return check(&workbook, &answers, &mut args, out),
-        "submit" => return submit(&workbook, &answers, &mut args, store, out),
-        "judge" => Edit::Judge {
-            module: args.required_positional("a module")?,
-            concern: args.required("--concern")?,
-            kind: args.required("--kind")?,
-            cluster: args.required("--cluster")?,
-            reason: args.required("--reason")?,
-            cite: args.all("--cite"),
-        },
-        "defer" => Edit::Defer {
-            module: args.required_positional("a module")?,
-            reason: args.required("--reason")?,
-        },
-        "clusters" => Edit::Clusters(args.rest_positional()),
-        "relate" => Edit::Relate {
-            piece: PieceId(args.required_positional("a routes piece")?),
-            kind: args.required("--kind")?,
-            reason: args.required("--reason")?,
-            cite: args.all("--cite"),
-        },
-        "withdraw" => Edit::Withdraw {
-            relationship: args.required_positional("a relationship identifier")?,
-        },
-        "skip-route" => Edit::SetAside {
-            route: args.required_positional("a route handle")?,
-            reason: args.required("--reason")?,
-        },
-        "skip-rest" => Edit::SetAsideRest {
-            piece: PieceId(args.required_positional("a routes piece")?),
-            reason: args.required("--reason")?,
-        },
+        "check" => return check(&workbook, &answers, &mut args, &effective_paths, out),
+        "submit" => return submit(&workbook, &answers, &mut args, store, &effective_paths, out),
+        "judge" => {
+            let module = args.required_positional("a module")?;
+            let concern = required_text_source(&mut args, "--concern", "--concern-file")?;
+            let kind = args.required("--kind")?;
+            let cluster = args.required("--cluster")?;
+            let reason = required_text_source(&mut args, "--reason", "--reason-file")?;
+            let cite = args.all("--cite");
+            if concern.is_stdin() && reason.is_stdin() {
+                return Err(CommandError::Usage(
+                    "cannot read both --concern-file and --reason-file from standard input (-)"
+                        .into(),
+                ));
+            }
+            args.finish()?;
+            Edit::Judge {
+                module,
+                concern: concern.read(input)?,
+                kind,
+                cluster,
+                reason: reason.read(input)?,
+                cite,
+            }
+        }
+        "defer" => {
+            let module = args.required_positional("a module")?;
+            let reason = required_text_source(&mut args, "--reason", "--reason-file")?;
+            args.finish()?;
+            Edit::Defer {
+                module,
+                reason: reason.read(input)?,
+            }
+        }
+        "clusters" => {
+            let names = args.rest_positional();
+            args.finish()?;
+            Edit::Clusters(names)
+        }
+        "relate" => {
+            let piece = PieceId(args.required_positional("a routes piece")?);
+            let kind = args.required("--kind")?;
+            let reason = required_text_source(&mut args, "--reason", "--reason-file")?;
+            let cite = args.all("--cite");
+            args.finish()?;
+            Edit::Relate {
+                piece,
+                kind,
+                reason: reason.read(input)?,
+                cite,
+            }
+        }
+        "withdraw" => {
+            let relationship = args.required_positional("a relationship identifier")?;
+            args.finish()?;
+            Edit::Withdraw { relationship }
+        }
+        "skip-route" => {
+            let route = args.required_positional("a route handle")?;
+            let reason = required_text_source(&mut args, "--reason", "--reason-file")?;
+            args.finish()?;
+            Edit::SetAside {
+                route,
+                reason: reason.read(input)?,
+            }
+        }
+        "skip-rest" => {
+            let piece = PieceId(args.required_positional("a routes piece")?);
+            let reason = required_text_source(&mut args, "--reason", "--reason-file")?;
+            args.finish()?;
+            Edit::SetAsideRest {
+                piece,
+                reason: reason.read(input)?,
+            }
+        }
         "reopen" => {
             let target = args.required_positional("a route handle or routes piece")?;
-            let reason = args.optional("--reason")?;
+            let reason = optional_text_source(&mut args, "--reason", "--reason-file")?;
             let is_piece = workbook.piece(&PieceId(target.clone())).is_some();
             if !is_piece
                 && (target.starts_with("route:") || workbook.route_handle(&target).is_some())
             {
                 if reason.is_some() {
                     return Err(CommandError::Usage(
-                        "give --reason with a routes piece, not a route handle".into(),
+                        "give --reason or --reason-file with a routes piece, not a route handle"
+                            .into(),
                     ));
                 }
+                args.finish()?;
                 Edit::ReopenRoute { route: target }
             } else {
+                args.finish()?;
+                let reason = match reason {
+                    Some(source) => Some(source.read(input)?),
+                    None => None,
+                };
                 Edit::ReopenPiece {
                     piece: PieceId(target),
                     reason,
@@ -109,8 +177,7 @@ pub fn run(
         }
         other => return Err(CommandError::Usage(format!("unknown command {other:?}"))),
     };
-    args.finish()?;
-    match answers::record(&workbook, &answers, edit) {
+    match answers::record_with_local_paths(&workbook, &answers, edit, &effective_paths) {
         Ok(recorded) => {
             store.save_answers(&recorded.piece, &recorded.answers[&recorded.piece])?;
             store.set_submitted(false)?;
@@ -141,6 +208,87 @@ pub fn run(
     }
 }
 
+/// Where a free-text flag's value comes from: directly on the command line or
+/// from a file / standard input (`-`).
+enum TextSource {
+    Inline(String),
+    File(String),
+}
+
+impl TextSource {
+    fn is_stdin(&self) -> bool {
+        matches!(self, TextSource::File(path) if path == "-")
+    }
+
+    fn read(self, input: &mut dyn Read) -> Result<String, CommandError> {
+        match self {
+            TextSource::Inline(text) => Ok(text),
+            TextSource::File(path) if path == "-" => {
+                let mut text = String::new();
+                input.read_to_string(&mut text).map_err(|error| {
+                    CommandError::Input(format!("could not read standard input: {error}"))
+                })?;
+                Ok(text.trim_end_matches(['\r', '\n']).to_string())
+            }
+            TextSource::File(path) => {
+                let text = std::fs::read_to_string(&path).map_err(|error| {
+                    CommandError::Input(format!("could not read {path}: {error}"))
+                })?;
+                Ok(text.trim_end_matches(['\r', '\n']).to_string())
+            }
+        }
+    }
+}
+
+fn optional_text_source(
+    args: &mut Args,
+    flag: &str,
+    file_flag: &str,
+) -> Result<Option<TextSource>, CommandError> {
+    let inline = args.optional(flag)?;
+    let file = args.optional(file_flag)?;
+    match (inline, file) {
+        (Some(_), Some(_)) => Err(CommandError::Usage(format!(
+            "give {flag} or {file_flag}, not both"
+        ))),
+        (Some(value), None) => Ok(Some(TextSource::Inline(value))),
+        (None, Some(path)) => Ok(Some(TextSource::File(path))),
+        (None, None) => Ok(None),
+    }
+}
+
+fn required_text_source(
+    args: &mut Args,
+    flag: &str,
+    file_flag: &str,
+) -> Result<TextSource, CommandError> {
+    optional_text_source(args, flag, file_flag)?
+        .ok_or_else(|| CommandError::Usage(format!("give {flag} or {file_flag}")))
+}
+
+/// Combines the workbook's location and any caller-supplied local paths (such
+/// as the user's home directory), adding canonical paths when they resolve on
+/// disk.
+pub(crate) fn effective_local_paths(location: &str, extra: &[String]) -> Vec<String> {
+    let mut paths = Vec::new();
+    for path in std::iter::once(location).chain(extra.iter().map(String::as_str)) {
+        if path.is_empty() {
+            continue;
+        }
+        push_unique(&mut paths, path.to_string());
+        if let Ok(canonical) = std::fs::canonicalize(path) {
+            push_unique(&mut paths, canonical.display().to_string());
+        }
+    }
+    paths
+}
+
+fn push_unique(paths: &mut Vec<String>, candidate: String) {
+    if !paths.contains(&candidate) {
+        paths.push(candidate);
+    }
+}
+
 /// The most lines of a handle's detail `show` prints at once. A route used
 /// at many sites names a fact on each line.
 const HANDLE_PAGE_LINES: usize = 80;
@@ -152,28 +300,33 @@ pub fn help(command: &str) -> String {
   index                      list the pieces and how far each has got
   show <piece> [--page N]    show a piece, such as module/core, clusters or routes/a+b
   show <handle> [--page N]   show a route, fact or item in full, such as route:R12
-  judge <module> --concern <text> --kind logic|effect|composition|contract
-        --cluster <name> --reason <text> --cite <handle> [--cite <handle>...]
+  judge <module> --concern <text>|--concern-file <path|->
+        --kind logic|effect|composition|contract --cluster <name>
+        --reason <text>|--reason-file <path|-> --cite <handle> [--cite <handle>...]
                              record a module's decision; recording again replaces it
-  defer <module> --reason <text>
+  defer <module> --reason <text>|--reason-file <path|->
                              record that a module was considered and left undecided
   clusters <name>...         record the cluster list, top to bottom; replaces it
-  relate <routes piece> --kind <kind> --reason <text> --cite <handle>...
+  relate <routes piece> --kind <kind> --reason <text>|--reason-file <path|-> --cite <handle>...
                              record a relationship; prints its identifier
         kinds: direct-use, implements, wires, supplies-input, full-injection,
                adapted-injection, incidental, other:<name>
   withdraw <relationship>    remove a relationship by its identifier
-  skip-route <route> --reason <text>
+  skip-route <route> --reason <text>|--reason-file <path|->
                              record that a route was considered and carries no relationship
-  skip-rest <routes piece> --reason <text>
+  skip-rest <routes piece> --reason <text>|--reason-file <path|->
                              set aside every route of the piece that no relationship
                              cites and that is not set aside already
   reopen <route>             undo setting aside one route
-  reopen <routes piece> [--reason <text>]
+  reopen <routes piece> [--reason <text>] [--reason-file <path|->]
                              undo setting aside every route of the piece with that
                              reason, or every set-aside route of the piece
   check                      list every problem and warning
   submit                     check, then mark the answers as finished
+Pass free text with `--reason-file -` or `--concern-file -` in a single-quoted
+heredoc (`<<'EOF' ... EOF`), or from a file (`<path>`). Never put free text in
+double quotes: the shell expands `$VAR` (such as `$PATH`) and backticks into
+the recorded answer. Only one of `--concern-file` and `--reason-file` may read `-`.
 Routes may be named by their workbook handle (route:<id>) or by the route ID shown in map.toml.
 Each answer is checked when it is recorded. A problem refuses it; a warning keeps it.",
         c = command
@@ -236,6 +389,23 @@ that lists them.
 Cite evidence by handle: `route:<id>`, `fact:<id>` or `item:<id>`. Each piece
 lists the handles it covers; `{c} show <handle>` shows one in full. Read the
 source in the project checkout when the evidence needs it.
+
+Pass free text (`--reason`, `--concern`) with `--reason-file -` or
+`--concern-file -` in a single-quoted heredoc (`<<'EOF' ... EOF`), or from a
+file (`--reason-file <path>`). Never put free text in double quotes: the shell
+expands `$VAR` (such as `$PATH` or `$HOME`) and backticks before `{c}` sees
+it, leaking local paths into the map. Example:
+
+```sh
+{c} relate routes/a+b --kind direct-use --cite route:R1 --reason-file - <<'EOF'
+Reads $PATH to locate the helper binary.
+EOF
+```
+
+For `judge`, pass one field with a single-quoted heredoc (`--reason-file -`)
+and the other in single quotes or from a file, since standard input (`-`) can
+only be read once. Answers containing local paths or expanded path lists are
+refused.
 
 Pieces are independent once the module pieces are done, so several workers
 can take different pieces at the same time.
@@ -402,10 +572,11 @@ fn check(
     workbook: &Workbook,
     answers: &answers::Answers,
     args: &mut Args,
+    local_paths: &[String],
     out: &mut dyn Write,
 ) -> Result<Outcome, CommandError> {
     args.finish()?;
-    let review = checking::review(workbook, answers);
+    let review = checking::review_with_local_paths(workbook, answers, local_paths);
     print_findings(out, "Problem", &review.problems)?;
     print_findings(out, "Warning", &review.warnings)?;
     let progress = checking::progress(workbook, answers);
@@ -432,9 +603,10 @@ fn submit(
     answers: &answers::Answers,
     args: &mut Args,
     store: &dyn WorkbookStore,
+    local_paths: &[String],
     out: &mut dyn Write,
 ) -> Result<Outcome, CommandError> {
-    if check(workbook, answers, args, out)? == Outcome::Refused {
+    if check(workbook, answers, args, local_paths, out)? == Outcome::Refused {
         writeln!(
             out,
             "Not submitted. Fix the problems above, then submit again."

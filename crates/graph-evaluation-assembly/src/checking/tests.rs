@@ -1363,3 +1363,136 @@ fn moving_roles_on_receiver_only_routes_and_facts_warn_without_refusing() {
         );
     assert!(assemble(&workbook, &answers).unwrap().warnings.is_empty());
 }
+
+#[test]
+fn local_paths_and_expanded_path_lists_are_refused_with_guidance() {
+    let workbook = workbook();
+    let local_paths = vec!["/srv/workbooks/run1".to_string(), "/root".to_string()];
+
+    // Expanded colon-separated path lists and machine-specific paths are refused.
+    for (bad, expected_hint) in [
+        (
+            "Reads /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin to locate tools.",
+            "expanded environment variable",
+        ),
+        (
+            "Uses PATH=/usr/local/bin:/usr/bin:/bin to spawn node.",
+            "expanded environment variable",
+        ),
+        (
+            "Checks /opt/homebrew/bin:/usr/local/bin on macOS.",
+            "expanded environment variable",
+        ),
+        ("Reads config from /home/devuser/project.", "/home/"),
+        ("Reads config from /Users/alice/code.", "/Users/"),
+        ("Writes scratch to /tmp/scratch/foo.", "/tmp/"),
+        ("Writes scratch to /private/tmp/wb.", "/private/tmp/"),
+        ("Runs inside /workspace/repo/src.", "/workspace/"),
+        (r"Reads C:\Users\alice\work.", r"C:\Users\"),
+        (
+            "Notes in /srv/workbooks/run1/pieces.",
+            "/srv/workbooks/run1",
+        ),
+        ("Reads /root/.config/app.", "/root"),
+    ] {
+        let mut answers = Answers::new();
+        piece(&mut answers, "routes/app+disk").relationships.insert(
+            "routes/app+disk#1".into(),
+            RelationshipAnswer {
+                kind: "direct-use".into(),
+                reason: bad.into(),
+                cite: vec!["route:r-wire".into()],
+            },
+        );
+        let rev = review_with_local_paths(&workbook, &answers, &local_paths);
+        assert_eq!(rules(&rev.problems), [Rule::LocalPathInText], "text: {bad}");
+        let msg = &rev.problems[0].message;
+        assert!(msg.contains(expected_hint), "text: {bad}, msg: {msg}");
+        assert!(
+            msg.contains("--reason-file -") && msg.contains("<<'EOF'"),
+            "missing resubmit guidance for {bad}: {msg}"
+        );
+    }
+
+    // Check every free-text field: judged concern & reason, deferred reason,
+    // set-aside reason, other:<name>, and cluster names.
+    let mut all_fields = Answers::new();
+    piece(&mut all_fields, "clusters").clusters = Some(vec!["/home/user/layer".into()]);
+    piece(&mut all_fields, "module/disk").modules.insert(
+        "disk".into(),
+        ModuleAnswer::Judged {
+            concern: "Stores data under /Users/sam/data.".into(),
+            kind: "effect".into(),
+            cluster: "/home/user/layer".into(),
+            reason: "See /workspace/proj for details.".into(),
+            cite: vec!["route:r-impl".into()],
+        },
+    );
+    piece(&mut all_fields, "module/store").modules.insert(
+        "store".into(),
+        ModuleAnswer::Deferred {
+            reason: "Checked /tmp/wb/module.".into(),
+        },
+    );
+    piece(&mut all_fields, "routes/app")
+        .set_aside
+        .insert("route:r-write".into(), "Local /root/file.".into());
+    piece(&mut all_fields, "routes/app+disk")
+        .relationships
+        .insert(
+            "routes/app+disk#1".into(),
+            RelationshipAnswer {
+                kind: "other:/tmp/role".into(),
+                reason: "Clean reason.".into(),
+                cite: vec!["route:r-wire".into()],
+            },
+        );
+
+    let rev = review_with_local_paths(&workbook, &all_fields, &local_paths);
+    let local_problems: Vec<&Finding> = rev
+        .problems
+        .iter()
+        .filter(|f| f.rule == Rule::LocalPathInText)
+        .collect();
+    assert_eq!(local_problems.len(), 7, "{local_problems:#?}");
+    assert!(
+        local_problems
+            .iter()
+            .any(|f| f.message.contains("--concern-file -")),
+        "{local_problems:#?}"
+    );
+    assert!(assemble_with_local_paths(&workbook, &all_fields, &local_paths).is_err());
+}
+
+#[test]
+fn legitimate_paths_identifiers_and_unexpanded_var_names_are_allowed() {
+    let workbook = workbook();
+    let local_paths = vec!["/srv/workbooks/run1".to_string(), "/root".to_string()];
+
+    for ok_text in [
+        "Reads $PATH and $HOME to locate the helper binary.",
+        "Calls std::fs::read and std::env::var.",
+        "Defined in crates/workspace/src/lib.rs and src/tmp/mod.rs.",
+        "Fetches https://example.com/home/page and http://tmp/status.",
+        "Cites route:value:call@packages/installer/src/index.ts:227:0.",
+        "Reads /etc/ssl/certs for root certificates.",
+        "Uses /root-dir/file and /srv/workbooks/run10/notes.",
+        "Stores temporary files in /tmp when no cache dir is given.",
+    ] {
+        let mut answers = Answers::new();
+        piece(&mut answers, "routes/app+disk").relationships.insert(
+            "routes/app+disk#1".into(),
+            RelationshipAnswer {
+                kind: "direct-use".into(),
+                reason: ok_text.into(),
+                cite: vec!["route:r-wire".into()],
+            },
+        );
+        let rev = review_with_local_paths(&workbook, &answers, &local_paths);
+        assert!(
+            rev.problems.is_empty(),
+            "unexpected problem for {ok_text:?}: {:?}",
+            rev.problems
+        );
+    }
+}
