@@ -251,3 +251,228 @@ fn draft_render_creates_missing_parent_folders_and_names_paths_on_file_errors() 
         "{stderr}"
     );
 }
+
+#[test]
+fn eval_reads_reason_from_stdin_and_refuses_local_paths_and_expanded_path() {
+    use graph_evaluator_manual::commands::instructions;
+    use graph_evaluator_manual::store::{DirStore, WorkbookStore};
+    use graph_evaluator_manual::workbook::{ByteOffsets, ClusterPlan, Presentation, present};
+    use project_graph::{
+        Build, BuildUnit, Dispatch, Endpoint, Fact, FactId, FactKind, GraphId, Hop, Item, ItemId,
+        ItemKind, Module, ModuleId, ProjectGraph, Route, RouteEnd, RouteId, Support, UnitId,
+        Visibility,
+    };
+    use std::collections::BTreeMap;
+    use std::io::Write;
+    use std::process::Stdio;
+
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("eval_stdin_and_local_paths");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let graph = ProjectGraph {
+        id: GraphId("bin-eval@1".into()),
+        build: Build {
+            project: "sample".into(),
+            source_revision: "abc".into(),
+            target: "bin".into(),
+            configuration: "default".into(),
+        },
+        modules: BTreeMap::from([
+            (
+                ModuleId("app".into()),
+                Module {
+                    name: "app".into(),
+                    root: "src/app".into(),
+                },
+            ),
+            (
+                ModuleId("disk".into()),
+                Module {
+                    name: "disk".into(),
+                    root: "src/disk".into(),
+                },
+            ),
+        ]),
+        units: BTreeMap::from([
+            (
+                UnitId("app/bin".into()),
+                BuildUnit {
+                    module: ModuleId("app".into()),
+                    target: "bin".into(),
+                    settings: BTreeMap::new(),
+                },
+            ),
+            (
+                UnitId("disk/lib".into()),
+                BuildUnit {
+                    module: ModuleId("disk".into()),
+                    target: "lib".into(),
+                    settings: BTreeMap::new(),
+                },
+            ),
+        ]),
+        items: BTreeMap::from([
+            (
+                ItemId("app::main".into()),
+                Item {
+                    module: ModuleId("app".into()),
+                    name: "main".into(),
+                    kind: ItemKind::Function,
+                    visibility: Visibility::Exported,
+                    signature: None,
+                    declaration: None,
+                },
+            ),
+            (
+                ItemId("disk::open".into()),
+                Item {
+                    module: ModuleId("disk".into()),
+                    name: "open".into(),
+                    kind: ItemKind::Function,
+                    visibility: Visibility::Exported,
+                    signature: None,
+                    declaration: None,
+                },
+            ),
+        ]),
+        facts: BTreeMap::from([(
+            FactId("f1".into()),
+            Fact {
+                unit: UnitId("app/bin".into()),
+                subject: Endpoint::Item(ItemId("app::main".into())),
+                kind: FactKind::Call(Dispatch::Direct),
+                object: Endpoint::Item(ItemId("disk::open".into())),
+                site: None,
+            },
+        )]),
+        routes: BTreeMap::from([(
+            RouteId("r1".into()),
+            Route {
+                use_sites: vec![],
+                origin: Endpoint::Item(ItemId("disk::open".into())),
+                hops: vec![Hop {
+                    to: Endpoint::Item(ItemId("app::main".into())),
+                    facts: vec![FactId("f1".into())],
+                    support: Support::Established,
+                }],
+                end: RouteEnd::ReachedUse,
+            },
+        )]),
+        gaps: Vec::new(),
+    };
+
+    let store = DirStore::new(&dir);
+    let wb = present(
+        &graph,
+        &Presentation {
+            page_size: 10,
+            source: &ByteOffsets,
+            command: Some("sst eval"),
+            clusters: &ClusterPlan::proposed(),
+        },
+    );
+    store
+        .save_workbook(&wb, &instructions("sst eval", &wb))
+        .unwrap();
+
+    let wb_arg = dir.display().to_string();
+
+    // 1. Piping `--reason-file -` preserves `$PATH` verbatim.
+    let mut child = Command::new(env!("CARGO_BIN_EXE_sst"))
+        .args([
+            "eval",
+            "--workbook",
+            &wb_arg,
+            "relate",
+            "routes/app+disk",
+            "--kind",
+            "direct-use",
+            "--cite",
+            "route:r1",
+            "--reason-file",
+            "-",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("sst spawns");
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"Reads $PATH to locate the helper binary.\n")
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(
+        output.status.success(),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let shown = sst(&["eval", "--workbook", &wb_arg, "show", "routes/app+disk"]);
+    assert!(shown.status.success());
+    let shown_out = String::from_utf8_lossy(&shown.stdout);
+    assert!(
+        shown_out.contains("Reads $PATH to locate the helper binary."),
+        "{shown_out}"
+    );
+
+    // 2. An expanded `$PATH` list is refused (exit 1) with explanation and resubmit steps.
+    let refused = sst(&[
+        "eval",
+        "--workbook",
+        &wb_arg,
+        "relate",
+        "routes/app+disk",
+        "--kind",
+        "direct-use",
+        "--cite",
+        "route:r1",
+        "--reason",
+        "Reads /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin.",
+    ]);
+    assert_eq!(refused.status.code(), Some(1));
+    let out = String::from_utf8_lossy(&refused.stdout);
+    assert!(
+        out.contains("expanded environment variable")
+            && out.contains("--reason-file -")
+            && out.contains("<<'EOF'"),
+        "{out}"
+    );
+
+    // 3. The user's `HOME` directory from the environment is refused.
+    let custom_home = "/srv/fake-user-home";
+    let home_refused = Command::new(env!("CARGO_BIN_EXE_sst"))
+        .env("HOME", custom_home)
+        .args([
+            "eval",
+            "--workbook",
+            &wb_arg,
+            "defer",
+            "app",
+            "--reason",
+            "Read /srv/fake-user-home/.config.",
+        ])
+        .output()
+        .expect("sst runs");
+    assert_eq!(home_refused.status.code(), Some(1));
+    let out = String::from_utf8_lossy(&home_refused.stdout);
+    assert!(out.contains(custom_home), "{out}");
+
+    // 4. The workbook's own directory is refused.
+    let wb_reason = format!("Copied from {wb_arg}/INSTRUCTIONS.md.");
+    let wb_refused = sst(&[
+        "eval",
+        "--workbook",
+        &wb_arg,
+        "defer",
+        "app",
+        "--reason",
+        &wb_reason,
+    ]);
+    assert_eq!(wb_refused.status.code(), Some(1));
+    let out = String::from_utf8_lossy(&wb_refused.stdout);
+    assert!(out.contains("local path"), "{out}");
+}

@@ -2,6 +2,7 @@
 //!
 //! A problem stops the evaluation: a handle that does not resolve, a module
 //! that is not in the graph, an unknown kind, an empty reason or concern, a
+//! local path or expanded environment variable in answer text, a
 //! judgment or relationship with no citations, or a cluster that is not
 //! listed. A warning is kept with the answers for a reviewer: a module
 //! judgment whose citations never touch the module, a relationship that
@@ -64,6 +65,9 @@ pub enum Rule {
     UnknownModuleKind,
     UnknownRelationshipKind,
     EmptyText,
+    /// Answer text contains a machine-specific local path or an expanded
+    /// colon-separated path list (such as `$PATH` expanded in double quotes).
+    LocalPathInText,
     NoCitations,
     UnlistedCluster,
     DuplicateCluster,
@@ -117,6 +121,17 @@ pub struct Assembled {
 
 /// Every problem and warning in the answers.
 pub fn review(workbook: &Workbook, answers: &Answers) -> Review {
+    review_with_local_paths(workbook, answers, &[])
+}
+
+/// Every problem and warning in the answers, also refusing any answer text
+/// containing one of `local_paths` (such as the workbook directory or user's
+/// home directory), a known local path prefix, or an expanded path list.
+pub fn review_with_local_paths(
+    workbook: &Workbook,
+    answers: &Answers,
+    local_paths: &[String],
+) -> Review {
     let mut review = Review::default();
     let clusters = cluster_list(workbook, answers);
     let marked = Marked {
@@ -139,6 +154,7 @@ pub fn review(workbook: &Workbook, answers: &Answers) -> Review {
                 module,
                 answer,
                 clusters,
+                local_paths,
                 &mut review,
             );
         }
@@ -150,7 +166,14 @@ pub fn review(workbook: &Workbook, answers: &Answers) -> Review {
             );
         }
         for (id, relationship) in &piece.relationships {
-            check_relationship(workbook, id, relationship, &marked, &mut review);
+            check_relationship(
+                workbook,
+                id,
+                relationship,
+                &marked,
+                local_paths,
+                &mut review,
+            );
         }
         for (route, reason) in &piece.set_aside {
             let subject = Subject::SetAside(route.clone());
@@ -164,10 +187,19 @@ pub fn review(workbook: &Workbook, answers: &Answers) -> Review {
             }
             if reason.trim().is_empty() {
                 review.problem(
-                    subject,
+                    subject.clone(),
                     Rule::EmptyText,
                     "give a reason for setting the route aside".into(),
                 );
+            }
+            if let Some(problem) = local_path_problem(
+                subject,
+                "reason",
+                Some("--reason-file -"),
+                reason,
+                local_paths,
+            ) {
+                review.problems.push(problem);
             }
         }
     }
@@ -199,6 +231,11 @@ pub fn review(workbook: &Workbook, answers: &Answers) -> Review {
                     "a cluster name is empty".into(),
                 );
             }
+            if let Some(problem) =
+                local_path_problem(Subject::Clusters, "cluster name", None, name, local_paths)
+            {
+                review.problems.push(problem);
+            }
         }
     } else if judged_modules(answers).next().is_some() {
         review.problem(
@@ -212,7 +249,17 @@ pub fn review(workbook: &Workbook, answers: &Answers) -> Review {
 
 /// The evaluation, if the answers have no problems; otherwise the problems.
 pub fn assemble(workbook: &Workbook, answers: &Answers) -> Result<Assembled, Vec<Finding>> {
-    let review = review(workbook, answers);
+    assemble_with_local_paths(workbook, answers, &[])
+}
+
+/// The evaluation, if the answers have no problems (including local paths in
+/// `local_paths`); otherwise the problems.
+pub fn assemble_with_local_paths(
+    workbook: &Workbook,
+    answers: &Answers,
+    local_paths: &[String],
+) -> Result<Assembled, Vec<Finding>> {
+    let review = review_with_local_paths(workbook, answers, local_paths);
     if !review.problems.is_empty() {
         return Err(review.problems);
     }
@@ -501,6 +548,7 @@ fn check_module(
     module: &str,
     answer: &ModuleAnswer,
     clusters: Option<&Vec<String>>,
+    local_paths: &[String],
     review: &mut Review,
 ) {
     let subject = Subject::Module(module.into());
@@ -523,10 +571,19 @@ fn check_module(
         ModuleAnswer::Deferred { reason } => {
             if reason.trim().is_empty() {
                 review.problem(
-                    subject,
+                    subject.clone(),
                     Rule::EmptyText,
                     "give a reason for deferring".into(),
                 );
+            }
+            if let Some(problem) = local_path_problem(
+                subject,
+                "reason",
+                Some("--reason-file -"),
+                reason,
+                local_paths,
+            ) {
+                review.problems.push(problem);
             }
         }
         ModuleAnswer::Judged {
@@ -543,12 +600,30 @@ fn check_module(
                     "the concern is empty".into(),
                 );
             }
+            if let Some(problem) = local_path_problem(
+                subject.clone(),
+                "concern",
+                Some("--concern-file -"),
+                concern,
+                local_paths,
+            ) {
+                review.problems.push(problem);
+            }
             if reason.trim().is_empty() {
                 review.problem(
                     subject.clone(),
                     Rule::EmptyText,
                     "the reason is empty".into(),
                 );
+            }
+            if let Some(problem) = local_path_problem(
+                subject.clone(),
+                "reason",
+                Some("--reason-file -"),
+                reason,
+                local_paths,
+            ) {
+                review.problems.push(problem);
             }
             if module_kind(kind).is_none() {
                 review.problem(
@@ -572,6 +647,11 @@ fn check_module(
                 ),
                 _ => {}
             }
+            if let Some(problem) =
+                local_path_problem(subject.clone(), "cluster", None, cluster, local_paths)
+            {
+                review.problems.push(problem);
+            }
             let modules = check_citations(workbook, &subject, cite, review);
             if !modules.is_empty() && !modules.contains(module) {
                 review.warning(
@@ -589,6 +669,7 @@ fn check_relationship(
     id: &str,
     relationship: &RelationshipAnswer,
     marked: &Marked,
+    local_paths: &[String],
     review: &mut Review,
 ) {
     let subject = Subject::Relationship(id.into());
@@ -603,12 +684,32 @@ fn check_relationship(
             ),
         );
     }
+    if let Some(RelationshipKind::Other(name)) = &kind
+        && let Some(problem) = local_path_problem(
+            subject.clone(),
+            "relationship kind",
+            None,
+            name,
+            local_paths,
+        )
+    {
+        review.problems.push(problem);
+    }
     if relationship.reason.trim().is_empty() {
         review.problem(
             subject.clone(),
             Rule::EmptyText,
             "the reason is empty".into(),
         );
+    }
+    if let Some(problem) = local_path_problem(
+        subject.clone(),
+        "reason",
+        Some("--reason-file -"),
+        &relationship.reason,
+        local_paths,
+    ) {
+        review.problems.push(problem);
     }
     check_citations(workbook, &subject, &relationship.cite, review);
     let resolved: Vec<_> = relationship
@@ -976,6 +1077,184 @@ fn suggest_defined_role(name: &str) -> Option<&'static str> {
         return Some("using another module's types, values or operations directly is direct-use");
     }
     None
+}
+
+/// Known machine-specific path prefixes that should not appear in answer text.
+const LOCAL_PATH_PREFIXES: [&str; 5] =
+    ["/home/", "/Users/", "/tmp/", "/private/tmp/", "/workspace/"];
+
+/// Maximum characters shown when previewing an expanded path list in an error.
+const PATH_LIST_PREVIEW_CHARS: usize = 48;
+
+/// Checks one free-text field for an expanded colon-separated path list or a
+/// machine-specific local path. Returns a problem explaining why the text was
+/// refused and how to resubmit.
+pub(crate) fn local_path_problem(
+    subject: Subject,
+    field: &str,
+    file_flag: Option<&str>,
+    text: &str,
+    local_paths: &[String],
+) -> Option<Finding> {
+    let resubmit = match file_flag {
+        Some(flag) => format!(
+            "remove local paths and resubmit with `{flag}` in a single-quoted heredoc (`<<'EOF' ... EOF`) instead of double quotes"
+        ),
+        None => {
+            "remove local paths and resubmit using single quotes instead of double quotes".into()
+        }
+    };
+    if let Some(preview) = find_expanded_path_list(text) {
+        return Some(Finding {
+            subject,
+            rule: Rule::LocalPathInText,
+            message: format!(
+                "the {field} looks like an expanded environment variable (a colon-separated path list starting with `{preview}`), which usually happens when text naming `$VAR` is passed in double quotes; {resubmit}"
+            ),
+        });
+    }
+    if let Some(matched) = find_local_path(text, local_paths) {
+        return Some(Finding {
+            subject,
+            rule: Rule::LocalPathInText,
+            message: format!(
+                "the {field} contains a local path (`{matched}`), which leaks machine-specific folders into the map (often when a shell expands `$VAR` in double quotes); {resubmit}"
+            ),
+        });
+    }
+    None
+}
+
+/// Finds a colon-separated list of POSIX absolute paths inside `text`, such as
+/// an expanded `$PATH`, and returns a short preview of it.
+fn find_expanded_path_list(text: &str) -> Option<String> {
+    for raw in text.split_whitespace() {
+        let trimmed = raw.trim_matches(|c: char| {
+            matches!(
+                c,
+                '"' | '\'' | '`' | '(' | ')' | '[' | ']' | '{' | '}' | ',' | ';' | '.'
+            )
+        });
+        let candidate = strip_env_assignment(trimmed);
+        let mut run_start: Option<usize> = None;
+        let mut run_count: usize = 0;
+        let mut offset = 0;
+        for segment in candidate.split(':') {
+            let seg_start = offset;
+            let seg_end = offset + segment.len();
+            offset = seg_end + 1;
+            if is_posix_abs_segment(segment) {
+                let start = *run_start.get_or_insert(seg_start);
+                run_count += 1;
+                let run_len = seg_end - start;
+                if run_count >= 3 || (run_count >= 2 && run_len >= 12) {
+                    return Some(preview_text(
+                        &candidate[start..seg_end],
+                        PATH_LIST_PREVIEW_CHARS,
+                    ));
+                }
+            } else {
+                run_start = None;
+                run_count = 0;
+            }
+        }
+    }
+    None
+}
+
+/// Strips a leading `VAR=` assignment prefix when `VAR` is a shell identifier.
+fn strip_env_assignment(token: &str) -> &str {
+    let Some((name, rest)) = token.split_once('=') else {
+        return token;
+    };
+    let mut chars = name.chars();
+    let valid_first = chars
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_');
+    let valid_rest = chars.all(|c| c.is_ascii_alphanumeric() || c == '_');
+    if valid_first && valid_rest {
+        rest
+    } else {
+        token
+    }
+}
+
+fn is_posix_abs_segment(segment: &str) -> bool {
+    let mut chars = segment.chars();
+    matches!(chars.next(), Some('/')) && matches!(chars.next(), Some(c) if c != '/')
+}
+
+fn preview_text(text: &str, max_chars: usize) -> String {
+    let mut end = text.len();
+    for (count, (index, _)) in text.char_indices().enumerate() {
+        if count == max_chars {
+            end = index;
+            break;
+        }
+    }
+    if end < text.len() {
+        format!("{}...", &text[..end])
+    } else {
+        text.to_string()
+    }
+}
+
+/// Finds a caller-supplied local path (such as the workbook folder or user
+/// home) or a known machine-specific path prefix inside `text`.
+fn find_local_path<'a>(text: &'a str, local_paths: &'a [String]) -> Option<&'a str> {
+    for raw in local_paths {
+        let trimmed = raw.trim_end_matches(['/', '\\']);
+        if !is_absolute_local_path(trimmed) {
+            continue;
+        }
+        for (start, _) in text.match_indices(trimmed) {
+            if left_path_boundary(text, start) && right_path_boundary(text, start + trimmed.len()) {
+                return Some(trimmed);
+            }
+        }
+    }
+    for prefix in LOCAL_PATH_PREFIXES {
+        for (start, _) in text.match_indices(prefix) {
+            if left_path_boundary(text, start) {
+                return Some(prefix);
+            }
+        }
+    }
+    let windows_users = ":\\Users\\";
+    for (start, _) in text.match_indices(windows_users) {
+        if start >= 1
+            && text.as_bytes()[start - 1].is_ascii_alphabetic()
+            && left_path_boundary(text, start - 1)
+        {
+            return Some(&text[start - 1..start + windows_users.len()]);
+        }
+    }
+    None
+}
+
+fn is_absolute_local_path(path: &str) -> bool {
+    if path.len() < 3 {
+        return false;
+    }
+    if path.starts_with('/') {
+        return true;
+    }
+    let bytes = path.as_bytes();
+    bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && matches!(bytes[2], b'/' | b'\\')
+}
+
+fn left_path_boundary(text: &str, start: usize) -> bool {
+    match text[..start].chars().next_back() {
+        None => true,
+        Some(c) => !c.is_ascii_alphanumeric() && !matches!(c, '_' | '-' | '.' | '/' | '\\'),
+    }
+}
+
+fn right_path_boundary(text: &str, end: usize) -> bool {
+    match text[end..].chars().next() {
+        None => true,
+        Some(c) => !c.is_ascii_alphanumeric() && !matches!(c, '_' | '-'),
+    }
 }
 
 #[cfg(test)]

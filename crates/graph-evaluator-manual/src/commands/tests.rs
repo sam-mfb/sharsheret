@@ -643,3 +643,286 @@ fn relate_and_check_warn_when_full_injection_starts_at_the_implementers_construc
     assert_eq!(outcome, Outcome::Done, "{submit_out}");
     assert!(submit_out.contains("Submitted:"), "{submit_out}");
 }
+
+#[test]
+fn free_text_flags_read_from_stdin_and_files_and_preserve_var_names() {
+    let session = Session::new();
+    let run_io = |line: &[&str], stdin: &str, local_paths: &[String]| -> (Outcome, String) {
+        let args: Vec<String> = line.iter().map(|s| s.to_string()).collect();
+        let mut input = std::io::Cursor::new(stdin.as_bytes());
+        let mut out = Vec::new();
+        let outcome = run_with_io(
+            "sst eval",
+            &args,
+            &session.store,
+            &mut input,
+            &mut out,
+            local_paths,
+        )
+        .unwrap();
+        (outcome, String::from_utf8(out).unwrap())
+    };
+    let fail_io = |line: &[&str], stdin: &str| -> CommandError {
+        let args: Vec<String> = line.iter().map(|s| s.to_string()).collect();
+        let mut input = std::io::Cursor::new(stdin.as_bytes());
+        run_with_io(
+            "sst eval",
+            &args,
+            &session.store,
+            &mut input,
+            &mut Vec::new(),
+            &[],
+        )
+        .unwrap_err()
+    };
+
+    // `--reason-file -` reads stdin, strips trailing newlines, and keeps `$PATH` literal.
+    let (outcome, text) = run_io(
+        &[
+            "relate",
+            "routes/app+disk",
+            "--kind",
+            "direct-use",
+            "--cite",
+            "route:r-wire",
+            "--reason-file",
+            "-",
+        ],
+        "Reads $PATH to locate the helper binary.\n",
+        &[],
+    );
+    assert_eq!(outcome, Outcome::Done, "{text}");
+    let answers = session.store.load_answers().unwrap();
+    assert_eq!(
+        answers[&PieceId("routes/app+disk".into())].relationships["routes/app+disk#1"].reason,
+        "Reads $PATH to locate the helper binary."
+    );
+
+    // `--concern-file <path>` and `--reason-file -` work together on `judge`.
+    let concern_file = session._scratch.0.join("concern.txt");
+    std::fs::write(&concern_file, "Keeps records using $HOME config.\r\n").unwrap();
+    let concern_path = concern_file.display().to_string();
+    let (outcome, text) = run_io(
+        &[
+            "judge",
+            "disk",
+            "--concern-file",
+            &concern_path,
+            "--kind",
+            "effect",
+            "--cluster",
+            "Storage",
+            "--reason-file",
+            "-",
+            "--cite",
+            "route:r-impl",
+        ],
+        "Implements store without expanding $PATH.\n",
+        &[],
+    );
+    assert_eq!(outcome, Outcome::Done, "{text}");
+    let answers = session.store.load_answers().unwrap();
+    assert!(matches!(
+        &answers[&PieceId::module("disk")].modules["disk"],
+        ModuleAnswer::Judged { concern, reason, .. }
+            if concern == "Keeps records using $HOME config."
+                && reason == "Implements store without expanding $PATH."
+    ));
+
+    // `defer`, `skip-route`, `skip-rest`, and `reopen` accept `--reason-file -`.
+    assert_eq!(
+        run_io(
+            &["defer", "store", "--reason-file", "-"],
+            "Needs more context.\n",
+            &[]
+        )
+        .0,
+        Outcome::Done
+    );
+    assert_eq!(
+        run_io(
+            &["skip-route", "route:r-write", "--reason-file", "-"],
+            "Routine write.\n",
+            &[]
+        )
+        .0,
+        Outcome::Done
+    );
+    assert_eq!(
+        run_io(
+            &["reopen", "routes/app", "--reason-file", "-"],
+            "Routine write.\n",
+            &[]
+        )
+        .0,
+        Outcome::Done
+    );
+    assert_eq!(
+        run_io(
+            &["skip-rest", "routes/app", "--reason-file", "-"],
+            "All routine.\n",
+            &[]
+        )
+        .0,
+        Outcome::Done
+    );
+
+    // Usage errors: mutual exclusion, reading stdin twice, `--reason-file` on a route handle.
+    assert!(matches!(
+        fail_io(
+            &[
+                "defer",
+                "store",
+                "--reason",
+                "a",
+                "--reason-file",
+                "-"
+            ],
+            "b"
+        ),
+        CommandError::Usage(msg) if msg.contains("not both")
+    ));
+    assert!(matches!(
+        fail_io(
+            &[
+                "judge",
+                "disk",
+                "--concern-file",
+                "-",
+                "--kind",
+                "effect",
+                "--cluster",
+                "Storage",
+                "--reason-file",
+                "-",
+                "--cite",
+                "route:r-impl",
+            ],
+            "text"
+        ),
+        CommandError::Usage(msg) if msg.contains("standard input (-)")
+    ));
+    assert!(matches!(
+        fail_io(&["reopen", "route:r-write", "--reason-file", "-"], "x"),
+        CommandError::Usage(msg) if msg.contains("routes piece, not a route handle")
+    ));
+
+    // Missing file error names the path.
+    let missing = session._scratch.0.join("does-not-exist.txt");
+    let missing_str = missing.display().to_string();
+    assert!(matches!(
+        fail_io(&["defer", "store", "--reason-file", &missing_str], ""),
+        CommandError::Input(msg) if msg.contains(&missing_str)
+    ));
+}
+
+#[test]
+fn commands_refuse_local_paths_including_workbook_folder_and_home() {
+    let session = Session::new();
+    let home = vec!["/Users/evaluator".to_string()];
+    let run_io = |line: &[&str], stdin: &str| -> (Outcome, String) {
+        let args: Vec<String> = line.iter().map(|s| s.to_string()).collect();
+        let mut input = std::io::Cursor::new(stdin.as_bytes());
+        let mut out = Vec::new();
+        let outcome = run_with_io(
+            "sst eval",
+            &args,
+            &session.store,
+            &mut input,
+            &mut out,
+            &home,
+        )
+        .unwrap();
+        (outcome, String::from_utf8(out).unwrap())
+    };
+
+    // Expanded `$PATH` is refused with why + how to resubmit.
+    let (outcome, text) = run_io(
+        &[
+            "relate",
+            "routes/app+disk",
+            "--kind",
+            "direct-use",
+            "--cite",
+            "route:r-wire",
+            "--reason",
+            "Reads /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin.",
+        ],
+        "",
+    );
+    assert_eq!(outcome, Outcome::Refused);
+    assert!(text.contains("expanded environment variable"), "{text}");
+    assert!(
+        text.contains("--reason-file -") && text.contains("<<'EOF'"),
+        "{text}"
+    );
+
+    // The workbook's own folder is refused automatically via `store.location()`.
+    let wb_reason = format!("Read from {}/pieces/001.txt.", session.store.location());
+    let (outcome, text) = run_io(&["defer", "store", "--reason", &wb_reason], "");
+    assert_eq!(outcome, Outcome::Refused);
+    assert!(text.contains("local path"), "{text}");
+
+    // The caller-supplied home directory is refused.
+    let (outcome, text) = run_io(
+        &[
+            "skip-rest",
+            "routes/app",
+            "--reason",
+            "In /Users/evaluator/code.",
+        ],
+        "",
+    );
+    assert_eq!(outcome, Outcome::Refused);
+    assert!(text.contains("/Users/evaluator"), "{text}");
+    assert!(session.store.load_answers().unwrap().is_empty());
+
+    // `check` and `submit` refuse polluted answers already on disk.
+    let mut bad = answers::PieceAnswers::default();
+    bad.modules.insert(
+        "store".into(),
+        ModuleAnswer::Deferred {
+            reason: "See /Users/evaluator/notes.".into(),
+        },
+    );
+    session
+        .store
+        .save_answers(&PieceId::module("store"), &bad)
+        .unwrap();
+    let (outcome, check_out) = run_io(&["check"], "");
+    assert_eq!(outcome, Outcome::Refused);
+    assert!(check_out.contains("/Users/evaluator"), "{check_out}");
+    let (outcome, submit_out) = run_io(&["submit"], "");
+    assert_eq!(outcome, Outcome::Refused);
+    assert!(submit_out.contains("Not submitted"), "{submit_out}");
+}
+
+#[test]
+fn help_and_instructions_guide_heredoc_file_flags_and_warn_against_double_quotes() {
+    let workbook = present(
+        &fixture::graph(),
+        &Presentation {
+            page_size: 10,
+            source: &ByteOffsets,
+            command: Some("sst eval"),
+            clusters: &ClusterPlan::proposed(),
+        },
+    );
+    let help_text = help("sst eval");
+    assert!(help_text.contains("--reason-file <path|->"), "{help_text}");
+    assert!(help_text.contains("--concern-file <path|->"), "{help_text}");
+    assert!(help_text.contains("<<'EOF'"), "{help_text}");
+    assert!(
+        help_text.contains("Never put free text in\ndouble quotes"),
+        "{help_text}"
+    );
+
+    let text = instructions("sst eval", &workbook);
+    assert!(text.contains("--reason-file -"), "{text}");
+    assert!(text.contains("--concern-file -"), "{text}");
+    assert!(text.contains("<<'EOF'"), "{text}");
+    assert!(
+        text.contains("Never put free text in double quotes"),
+        "{text}"
+    );
+}

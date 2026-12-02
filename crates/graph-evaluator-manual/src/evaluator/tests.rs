@@ -57,6 +57,7 @@ fn evaluator(root: &PathBuf, runner: Box<dyn AgentRunner>) -> ManualEvaluator {
             page_size: 20,
             command: "sst eval".into(),
             clusters: ClusterPlan::proposed(),
+            local_paths: vec![],
         },
     )
 }
@@ -285,6 +286,7 @@ fn with_fixed_clusters_the_agent_records_no_list_and_the_evaluation_keeps_the_fi
             page_size: 20,
             command: "sst eval".into(),
             clusters: ClusterPlan::fixed(fixed.clone(), Default::default()).unwrap(),
+            local_paths: vec![],
         },
     );
     let evaluation = evaluator.evaluate(&fixture::graph()).unwrap();
@@ -323,6 +325,7 @@ fn evaluator_with(root: &PathBuf, clusters: ClusterPlan) -> ManualEvaluator {
             page_size: 20,
             command: "sst eval".into(),
             clusters,
+            local_paths: vec![],
         },
     )
 }
@@ -374,6 +377,44 @@ fn the_same_layer_plan_resumes_the_workbook() {
         .unwrap_err();
     assert!(
         error.message.contains("were not submitted"),
+        "{}",
+        error.message
+    );
+}
+
+#[test]
+fn manual_evaluator_refuses_submitted_answers_with_local_paths() {
+    let scratch = Scratch::new();
+    let agent = ScriptedAgent {
+        root: scratch.0.clone(),
+        lines: full_session(),
+        tasks: Rc::default(),
+    };
+    evaluator(&scratch.0, Box::new(agent))
+        .evaluate(&fixture::graph())
+        .unwrap();
+
+    // Hand-edit a submitted answer to include the user's home directory.
+    let path = scratch.0.join("answers/module_2fstore.json");
+    let text = std::fs::read_to_string(&path)
+        .unwrap()
+        .replace("Only one item is visible.", "See /srv/custom-home/notes.");
+    std::fs::write(&path, text).unwrap();
+
+    let eval = ManualEvaluator::new(
+        Box::new(DirStore::new(&scratch.0)),
+        Box::new(Failing),
+        Box::new(ByteOffsets),
+        Settings {
+            page_size: 20,
+            command: "sst eval".into(),
+            clusters: ClusterPlan::proposed(),
+            local_paths: vec!["/srv/custom-home".into()],
+        },
+    );
+    let error = eval.evaluate(&fixture::graph()).unwrap_err();
+    assert!(
+        error.message.contains("have problems") && error.message.contains("/srv/custom-home"),
         "{}",
         error.message
     );

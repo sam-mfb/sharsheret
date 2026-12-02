@@ -117,9 +117,20 @@ pub struct Refused {
 
 /// Applies an edit to a copy of the answers and checks it.
 pub fn record(workbook: &Workbook, answers: &Answers, edit: Edit) -> Result<Recorded, Refused> {
+    record_with_local_paths(workbook, answers, edit, &[])
+}
+
+/// Applies an edit to a copy of the answers and checks it, also refusing any
+/// local paths in `local_paths` (such as the workbook folder or user's home).
+pub fn record_with_local_paths(
+    workbook: &Workbook,
+    answers: &Answers,
+    edit: Edit,
+    local_paths: &[String],
+) -> Result<Recorded, Refused> {
     let mut answers = answers.clone();
-    let (piece, subject) = apply(workbook, &mut answers, edit)?;
-    let review = checking::review(workbook, &answers);
+    let (piece, subject) = apply(workbook, &mut answers, edit, local_paths)?;
+    let review = checking::review_with_local_paths(workbook, &answers, local_paths);
     let recorded_other = match &subject {
         Subject::Relationship(id) => answers
             .get(&piece)
@@ -193,6 +204,7 @@ fn apply(
     workbook: &Workbook,
     answers: &mut Answers,
     edit: Edit,
+    local_paths: &[String],
 ) -> Result<(PieceId, Subject), Refused> {
     let module_piece = |module: &str| -> Result<PieceId, Refused> {
         let piece = PieceId::module(module);
@@ -332,6 +344,17 @@ fn apply(
                     subject,
                     "give a reason for setting the routes aside".into(),
                 ));
+            }
+            if let Some(problem) = checking::local_path_problem(
+                subject.clone(),
+                "reason",
+                Some("--reason-file -"),
+                &reason,
+                local_paths,
+            ) {
+                return Err(Refused {
+                    problems: vec![problem],
+                });
             }
             let cited: std::collections::BTreeSet<String> = answers
                 .values()

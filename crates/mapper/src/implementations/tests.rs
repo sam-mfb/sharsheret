@@ -32,6 +32,7 @@ fn selection() -> BuildSelection {
 fn the_llm_evaluator_needs_an_api_key() {
     let installed = Installed {
         anthropic_api_key: None,
+        local_paths: vec![],
     };
     let Err(error) = installed.evaluator(&EvaluatorChoice::Llm, &selection(), &LayerPlan::Proposed)
     else {
@@ -44,6 +45,7 @@ fn the_llm_evaluator_needs_an_api_key() {
 fn with_a_key_the_llm_evaluator_is_supplied_without_contacting_the_api() {
     let installed = Installed {
         anthropic_api_key: Some("test-key".into()),
+        local_paths: vec![],
     };
     assert!(
         installed
@@ -56,6 +58,7 @@ fn with_a_key_the_llm_evaluator_is_supplied_without_contacting_the_api() {
 fn an_invalid_fixed_layer_list_is_refused_before_any_evaluator_is_built() {
     let installed = Installed {
         anthropic_api_key: Some("test-key".into()),
+        local_paths: vec![],
     };
     for layers in [vec![], vec!["top".to_string(), " ".to_string()]] {
         let plan = LayerPlan::Fixed {

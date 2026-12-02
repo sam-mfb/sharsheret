@@ -131,12 +131,24 @@ fn preview(draft: &Path, listen: SocketAddr) -> Result<(), String> {
     Err(error.to_string())
 }
 
+/// Machine-specific local paths from the environment (currently the user's
+/// home directory), so manual answers cannot leak them into a map.
+fn local_paths() -> Vec<String> {
+    std::env::var("HOME")
+        .ok()
+        .or_else(|| std::env::var("USERPROFILE").ok())
+        .filter(|dir| !dir.is_empty())
+        .into_iter()
+        .collect()
+}
+
 /// The installed implementations, with their settings from the environment.
 fn installed() -> Installed {
     Installed {
         anthropic_api_key: std::env::var("ANTHROPIC_API_KEY")
             .ok()
             .filter(|key| !key.is_empty()),
+        local_paths: local_paths(),
     }
 }
 
@@ -163,7 +175,9 @@ fn main() -> ExitCode {
         // A refused answer is reported in the output; a usage or store
         // failure is not an answer at all.
         Command::Eval(command) => {
-            return match eval::eval(&command, &mut std::io::stdout()) {
+            let paths = local_paths();
+            let mut stdin = std::io::stdin().lock();
+            return match eval::eval_with_io(&command, &mut stdin, &mut std::io::stdout(), &paths) {
                 Ok(Outcome::Done) => ExitCode::SUCCESS,
                 Ok(Outcome::Refused) => ExitCode::FAILURE,
                 Err(error) if eval::reader_left(&error) => ExitCode::SUCCESS,

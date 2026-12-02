@@ -17,11 +17,25 @@ pub struct EvalCommand {
 
 /// Runs the command against the workbook, writing what it shows to `out`.
 pub fn eval(command: &EvalCommand, out: &mut dyn std::io::Write) -> Result<Outcome, CommandError> {
-    commands::run(
+    eval_with_io(command, &mut std::io::empty(), out, &[])
+}
+
+/// Runs the command against the workbook, reading `-` text flags from `input`,
+/// writing what it shows to `out`, and refusing any local paths in
+/// `local_paths` (in addition to the workbook's own folder).
+pub fn eval_with_io(
+    command: &EvalCommand,
+    input: &mut dyn std::io::Read,
+    out: &mut dyn std::io::Write,
+    local_paths: &[String],
+) -> Result<Outcome, CommandError> {
+    commands::run_with_io(
         &eval_command(&command.workbook),
         &command.arguments,
         &DirStore::new(command.workbook.clone()),
+        input,
         out,
+        local_paths,
     )
 }
 
