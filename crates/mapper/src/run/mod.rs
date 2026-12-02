@@ -48,7 +48,8 @@ pub trait MapOutputs {
     /// Tells the person running the command something, such as a problem
     /// the map builder reported.
     fn note(&mut self, message: &str);
-    /// Writes `text` to the file at `path`, replacing what was there.
+    /// Writes `text` to the file at `path`, creating any missing parent
+    /// folders and replacing what was there.
     fn write_file(&mut self, path: &std::path::Path, text: &str) -> std::io::Result<()>;
     /// Serves the page at `address`, saying where once it is listening.
     /// Returns only when serving fails, including when it cannot start.

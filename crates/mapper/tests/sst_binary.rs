@@ -132,3 +132,122 @@ fn show_refuses_a_saved_map_whose_parts_do_not_fit() {
     assert!(stderr.contains("broken.toml is not shown"), "{stderr}");
     assert!(!page.exists());
 }
+
+#[test]
+fn show_creates_missing_parent_folders_and_names_paths_on_file_errors() {
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("show_parent_dirs");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("scratch directory created");
+    let saved = dir.join("map.toml");
+    std::fs::write(
+        &saved,
+        map_persist::save(&map_persist::MapDocument::Map(
+            project_map::example::sharsheret(),
+        )),
+    )
+    .expect("map written");
+
+    // Missing nested parent folders are created for `sst show --page`.
+    let nested = dir.join("missing/nested/page.html");
+    let output = sst(&[
+        "show",
+        &saved.display().to_string(),
+        "--page",
+        &nested.display().to_string(),
+    ]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        std::fs::read_to_string(&nested)
+            .expect("page written")
+            .contains("sharsheret")
+    );
+
+    // When creating the parent folder fails (a file sits where a folder is
+    // needed), the error names both the output path and the blocking folder.
+    let blocked = saved.join("sub/page.html");
+    let output = sst(&[
+        "show",
+        &saved.display().to_string(),
+        "--page",
+        &blocked.display().to_string(),
+    ]);
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains(&blocked.display().to_string()), "{stderr}");
+    assert!(
+        stderr.contains(&saved.join("sub").display().to_string()),
+        "{stderr}"
+    );
+
+    // Reading a missing map file names the missing path.
+    let missing_map = dir.join("no-such-map.toml");
+    let output = sst(&[
+        "show",
+        &missing_map.display().to_string(),
+        "--page",
+        &dir.join("unused.html").display().to_string(),
+    ]);
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains(&missing_map.display().to_string()),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn draft_render_creates_missing_parent_folders_and_names_paths_on_file_errors() {
+    let dir = draft_folder("render-nested", DRAFT);
+    let draft = dir.join("draft.toml");
+
+    // Missing nested parent folders are created for `sst draft render --out`.
+    let nested = dir.join("missing/nested/draft.html");
+    let output = sst(&[
+        "draft",
+        "render",
+        draft.to_str().unwrap(),
+        "--out",
+        nested.to_str().unwrap(),
+    ]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        std::fs::read_to_string(&nested)
+            .expect("draft page written")
+            .contains("map-cache")
+    );
+
+    // When creating the parent folder fails, the error names both paths.
+    let blocked = draft.join("sub/draft.html");
+    let output = sst(&[
+        "draft",
+        "render",
+        draft.to_str().unwrap(),
+        "--out",
+        blocked.to_str().unwrap(),
+    ]);
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains(&blocked.display().to_string()), "{stderr}");
+    assert!(
+        stderr.contains(&draft.join("sub").display().to_string()),
+        "{stderr}"
+    );
+
+    // Reading a missing draft names its path.
+    let missing_draft = dir.join("no-such-draft.toml");
+    let output = sst(&["draft", "check", missing_draft.to_str().unwrap()]);
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains(&missing_draft.display().to_string()),
+        "{stderr}"
+    );
+}

@@ -21,6 +21,22 @@ use std::time::Duration;
 const PREVIEW_HEARTBEAT: Duration = Duration::from_secs(15);
 const WATCH_INTERVAL: Duration = Duration::from_millis(250);
 
+/// Writes `text` to `path`, creating any missing parent folders first.
+fn write_creating_parents(path: &Path, text: &str) -> std::io::Result<()> {
+    if let Some(parent) = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+    {
+        std::fs::create_dir_all(parent).map_err(|error| {
+            std::io::Error::new(
+                error.kind(),
+                format!("creating folder {}: {error}", parent.display()),
+            )
+        })?;
+    }
+    std::fs::write(path, text)
+}
+
 /// Notes go to standard error, maps and pages to files, pages to the network.
 struct Terminal;
 
@@ -30,7 +46,7 @@ impl MapOutputs for Terminal {
     }
 
     fn write_file(&mut self, path: &Path, text: &str) -> std::io::Result<()> {
-        std::fs::write(path, text)
+        write_creating_parents(path, text)
     }
 
     fn serve_page(&mut self, address: SocketAddr, page: &str) -> std::io::Error {
@@ -54,7 +70,7 @@ impl DraftFiles for Terminal {
     }
 
     fn write(&mut self, path: &Path, text: &str) -> std::io::Result<()> {
-        std::fs::write(path, text)
+        write_creating_parents(path, text)
     }
 
     fn note(&mut self, message: &str) {
