@@ -156,7 +156,7 @@ fn the_example_keeps_every_module_dependency_and_route() {
         .filter(|c| c.program)
         .map(|c| c.name.as_str())
         .collect();
-    assert_eq!(programs, ["mapper"]);
+    assert!(programs.is_empty(), "{programs:?}");
 }
 
 #[test]
@@ -1141,4 +1141,190 @@ fn only_a_hop_into_a_method_s_self_is_a_receiver() {
     // `self (named)`: a value passed to it is handed over.
     assert!(!is_receiver(&into("reviewSelf.self (named)")));
     assert!(!is_receiver(&into("serve.argument 0")));
+}
+
+fn program_test_map(
+    target: Option<&str>,
+    modules: &[(&str, Status<ModuleDescription>, Option<ModuleKind>)],
+    units: &[&str],
+) -> ProjectMap {
+    let mut evidence = BTreeMap::from([(
+        CitationId("note".into()),
+        MapEvidence {
+            kind: EvidenceKind::Source,
+            build_unit: None,
+            summary: "Note.".into(),
+            location: None,
+        },
+    )]);
+    for (index, unit) in units.iter().enumerate() {
+        evidence.insert(
+            CitationId(format!("fact:{index}")),
+            MapEvidence {
+                kind: EvidenceKind::Source,
+                build_unit: Some(UnitId((*unit).into())),
+                summary: format!("Evidence in {unit}."),
+                location: None,
+            },
+        );
+    }
+    let map_modules = modules
+        .iter()
+        .map(|(name, status, kind)| {
+            let description = match kind {
+                Some(kind) => Review::Judged {
+                    judgment: ModuleDescription {
+                        concern: format!("{name} concern."),
+                        kind: kind.clone(),
+                        layer: Some(LayerName("Program".into())),
+                    },
+                    reason: "Judged.".into(),
+                    primary: CitationId("note".into()),
+                    supporting: vec![],
+                },
+                None => Review::Unreviewed,
+            };
+            (
+                ModuleId((*name).into()),
+                MapModule {
+                    status: status.clone(),
+                    name: (*name).into(),
+                    surface: vec![],
+                    description,
+                },
+            )
+        })
+        .collect();
+    ProjectMap {
+        project: "test".into(),
+        source: target.map(|target| MapSource {
+            graph_id: GraphId("test@1".into()),
+            source_revision: SourceRevision("abc".into()),
+            target: target.into(),
+            configuration: "default features".into(),
+        }),
+        layers: Layers::new(vec![LayerName("Program".into())]).unwrap(),
+        modules: map_modules,
+        dependencies: BTreeMap::new(),
+        routes: BTreeMap::new(),
+        evidence,
+        coverage_gaps: vec![],
+    }
+}
+
+fn program_names(map: &ProjectMap) -> Vec<String> {
+    view(map)
+        .crates
+        .into_iter()
+        .filter(|c| c.program)
+        .map(|c| c.name)
+        .collect()
+}
+
+#[test]
+fn composition_libraries_are_not_marked_as_programs() {
+    // Mirrors kashkeshet: 8 composition modules, only 4 are binary programs;
+    // kkt-server and three command-assembly libraries are library crates.
+    let map = program_test_map(
+        Some("kashkeshet,kkt-cli,kkt-watch,kkt-mcp-stdio"),
+        &[
+            (
+                "kashkeshet",
+                Status::Observed,
+                Some(ModuleKind::Composition),
+            ),
+            ("kkt-cli", Status::Observed, Some(ModuleKind::Composition)),
+            ("kkt-watch", Status::Observed, Some(ModuleKind::Effect)),
+            ("kkt-mcp-stdio", Status::Observed, None),
+            (
+                "kkt-server",
+                Status::Observed,
+                Some(ModuleKind::Composition),
+            ),
+            ("kkt-cmd-a", Status::Observed, Some(ModuleKind::Composition)),
+            ("kkt-cmd-b", Status::Observed, Some(ModuleKind::Composition)),
+            ("kkt-cmd-c", Status::Observed, Some(ModuleKind::Composition)),
+        ],
+        &[
+            "kashkeshet/bin:kashkeshet",
+            "kashkeshet/lib:kashkeshet",
+            "kkt-cli/bin:kkt",
+            "kkt-watch/bin:kkt_watch",
+            "kkt-mcp-stdio/bin:kkt_mcp_stdio",
+            "kkt-server/lib:kkt_server",
+            "kkt-cmd-a/lib:kkt_cmd_a",
+            "kkt-cmd-b/lib:kkt_cmd_b",
+            "kkt-cmd-c/lib:kkt_cmd_c",
+        ],
+    );
+    assert_eq!(
+        program_names(&map),
+        ["kashkeshet", "kkt-cli", "kkt-mcp-stdio", "kkt-watch"]
+    );
+}
+
+#[test]
+fn explicit_target_kinds_and_library_only_builds_are_distinguished() {
+    let modules = [
+        ("app", Status::Observed, Some(ModuleKind::Composition)),
+        ("lib-comp", Status::Observed, Some(ModuleKind::Composition)),
+        (
+            "proposed",
+            Status::ProposedAddition,
+            Some(ModuleKind::Composition),
+        ),
+    ];
+
+    // Explicit `pkg/bin:name` marks only `pkg`.
+    let bin_target = program_test_map(Some("app/bin:serve"), &modules, &["app/bin:serve"]);
+    assert_eq!(program_names(&bin_target), ["app"]);
+
+    // Explicit `lib`, `example`, `test`, `bench` are never programs, even when
+    // rustc emits a `bin:` crate type for an example.
+    for (target, units) in [
+        ("app/lib:app", vec!["app/lib:app"]),
+        ("app/example:demo", vec!["app/bin:demo"]),
+        ("app/test:it", vec!["app/bin:it/test"]),
+        ("app/bench:perf", vec!["app/bin:perf/test"]),
+    ] {
+        let map = program_test_map(Some(target), &modules, &units);
+        assert!(program_names(&map).is_empty(), "target {target}");
+    }
+
+    // A library package mapped directly has only a `lib:` unit: not a program.
+    let lib_only = program_test_map(Some("lib-comp"), &modules, &["lib-comp/lib:lib_comp"]);
+    assert!(program_names(&lib_only).is_empty());
+
+    // A test unit alone does not mark a package as a program.
+    let test_only = program_test_map(Some("app"), &modules, &["app/bin:app/test"]);
+    assert!(program_names(&test_only).is_empty());
+
+    // A bare target with no recorded build-unit evidence is treated as
+    // unknown rather than inferred to be a binary.
+    let no_units = program_test_map(Some("app,proposed"), &modules, &[]);
+    assert!(program_names(&no_units).is_empty());
+
+    // TypeScript maps (`tsconfig.json`) and standalone drafts (`source: None`)
+    // do not tag composition modules as programs.
+    let ts_modules = [
+        (
+            "@sample/app",
+            Status::Observed,
+            Some(ModuleKind::Composition),
+        ),
+        (
+            "@sample/server",
+            Status::Observed,
+            Some(ModuleKind::Composition),
+        ),
+    ];
+    let ts = program_test_map(
+        Some("tsconfig.json"),
+        &ts_modules,
+        &["@sample/app:tsconfig.json", "@sample/server:tsconfig.json"],
+    );
+    assert!(program_names(&ts).is_empty());
+
+    let draft = program_test_map(None, &modules, &[]);
+    assert!(program_names(&draft).is_empty());
 }

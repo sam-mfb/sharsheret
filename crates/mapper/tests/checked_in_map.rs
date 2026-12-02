@@ -58,4 +58,26 @@ fn sst_show_renders_the_checked_in_map() {
     );
     let written = std::fs::read_to_string(&page).expect("the page is written");
     assert!(written.contains("map-builder"));
+    let output = Command::new("node")
+        .arg("-e")
+        .arg(
+            r#"
+const fs = require("fs");
+const html = fs.readFileSync(process.argv[1], "utf8");
+const marker = 'id="map-data">';
+const start = html.indexOf(marker) + marker.length;
+const end = html.indexOf("</script>", start);
+const view = JSON.parse(html.slice(start, end));
+console.log(view.crates.filter((c) => c.program).map((c) => c.name).join(","));
+"#,
+        )
+        .arg(&page)
+        .output()
+        .expect("node runs");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "mapper");
 }

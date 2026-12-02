@@ -77,3 +77,47 @@ fn page_data_counts_set_aside_routes_separately_and_keeps_reasons() {
     assert_eq!(review["status"], "set_aside");
     assert_eq!(review["reason"], "Routine call.");
 }
+
+#[test]
+fn viewer_subtitle_uses_program_flag_rather_than_composition_kind() {
+    let start = SCRIPT
+        .find("function subtitle(c)")
+        .expect("subtitle function");
+    let end = start + SCRIPT[start..].find("\n  }").expect("subtitle closes") + "\n  }".len();
+    let subtitle_fn = &SCRIPT[start..end];
+    let script = format!(
+        r#"
+const STATUS_TAGS = {{ addition: "new", update: "update", removal: "remove" }};
+const markOf = (status) => (status !== "observed" ? status : null);
+{subtitle_fn}
+console.log(JSON.stringify([
+  subtitle({{ program: true, kind: "composition", status: "observed" }}),
+  subtitle({{ program: false, kind: "composition", status: "observed" }}),
+  subtitle({{ program: true, kind: "effect", status: "observed" }}),
+  subtitle({{ program: false, kind: "composition", status: "update" }}),
+  subtitle({{ program: true, kind: "composition", status: "update" }}),
+]));
+"#
+    );
+    let output = std::process::Command::new("node")
+        .arg("-e")
+        .arg(script)
+        .output()
+        .expect("node runs");
+    assert!(
+        output.status.success(),
+        "node failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let got: Vec<String> = serde_json::from_slice(&output.stdout).expect("valid JSON");
+    assert_eq!(
+        got,
+        [
+            "program · composition",
+            "composition",
+            "program · effect",
+            "composition · update",
+            "program · composition · update",
+        ]
+    );
+}

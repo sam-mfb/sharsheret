@@ -8,7 +8,7 @@ use project_map::{
     ProjectPoint, Review, RouteDescription, RouteId, RoutePoint, Status, UseRole,
 };
 use serde::Serialize;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// The band for modules whose review assigns no layer listed by the map.
 pub const UNASSIGNED_LAYER: &str = "Unassigned";
@@ -284,10 +284,11 @@ pub struct LocationView {
 }
 
 pub fn view(map: &ProjectMap) -> View {
+    let programs = program_modules(map);
     let crates: Vec<Crate> = map
         .modules
         .iter()
-        .map(|(key, module)| crate_view(map, key, module))
+        .map(|(key, module)| crate_view(map, key, module, programs.contains(key)))
         .collect();
     let mut layers: Vec<String> = map.layers.iter().map(|layer| layer.0.clone()).collect();
     if crates.iter().any(|c| c.layer == UNASSIGNED_LAYER) {
@@ -425,7 +426,70 @@ fn module_facets(map: &ProjectMap, review: &Review<ModuleDescription>) -> (Strin
     }
 }
 
-fn crate_view(map: &ProjectMap, key: &ModuleId, module: &project_map::MapModule) -> Crate {
+/// The modules that are programs (mapped binary targets), from what the map
+/// already records in its source target and build units.
+///
+/// - When `source.target` selects a single explicit Cargo target
+///   (`package/kind:name`), `package` is a program only when `kind` is `bin`.
+///   An explicit `lib`, `test`, `example` or `bench` target is not a program
+///   even if rustc compiled an example as an executable unit.
+/// - Otherwise, an in-code module is a program only when the map's evidence
+///   or coverage gaps hold a non-test binary build unit
+///   (`{module}/bin:{name}`) for it. Missing build-unit evidence is treated
+///   as unknown rather than inferred from a bare package name in
+///   `source.target`.
+fn program_modules(map: &ProjectMap) -> BTreeSet<ModuleId> {
+    let mut programs = BTreeSet::new();
+    let in_code = |id: &ModuleId| {
+        map.modules
+            .get(id)
+            .is_some_and(|module| module.status.in_code())
+    };
+
+    if let Some(source) = &map.source
+        && !source.target.contains(',')
+        && let Some((package, target_kind)) = source.target.split_once('/')
+    {
+        if let Some(name) = target_kind.strip_prefix("bin:")
+            && !name.is_empty()
+            && !name.contains('/')
+        {
+            let id = ModuleId(package.to_string());
+            if in_code(&id) {
+                programs.insert(id);
+            }
+        }
+        return programs;
+    }
+
+    for entry in map.evidence.values().chain(&map.coverage_gaps) {
+        let Some(unit) = &entry.build_unit else {
+            continue;
+        };
+        let Some((package, rest)) = unit.0.split_once('/') else {
+            continue;
+        };
+        let id = ModuleId(package.to_string());
+        if !in_code(&id) {
+            continue;
+        }
+        if let Some(name) = rest.strip_prefix("bin:")
+            && !name.is_empty()
+            && !name.contains('/')
+        {
+            programs.insert(id);
+        }
+    }
+
+    programs
+}
+
+fn crate_view(
+    map: &ProjectMap,
+    key: &ModuleId,
+    module: &project_map::MapModule,
+    program: bool,
+) -> Crate {
     let (kind, layer, concern) = module_facets(map, &module.description);
     let update = match &module.status {
         Status::ProposedUpdate { proposed } => {
@@ -457,7 +521,7 @@ fn crate_view(map: &ProjectMap, key: &ModuleId, module: &project_map::MapModule)
     Crate {
         name: key.0.clone(),
         status: status_slug(&module.status),
-        program: kind == kind_slug(&ModuleKind::Composition),
+        program,
         kind,
         layer,
         concern,
