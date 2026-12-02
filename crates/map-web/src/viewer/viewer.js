@@ -744,7 +744,7 @@
   }
 
   function subtitle(c) {
-    const kind = c.kind === "composition" ? "program · composition" : c.kind;
+    const kind = c.program ? `program · ${c.kind}` : c.kind;
     const mark = markOf(c.status);
     return mark ? `${kind} · ${STATUS_TAGS[mark]}` : kind;
   }
