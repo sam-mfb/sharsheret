@@ -1299,10 +1299,10 @@ fn explicit_target_kinds_and_library_only_builds_are_distinguished() {
     let test_only = program_test_map(Some("app"), &modules, &["app/bin:app/test"]);
     assert!(program_names(&test_only).is_empty());
 
-    // A bare target with no recorded build units (such as a zero-dep binary)
-    // is still recognized from `source.target`, while a ProposedAddition is not.
+    // A bare target with no recorded build-unit evidence is treated as
+    // unknown rather than inferred to be a binary.
     let no_units = program_test_map(Some("app,proposed"), &modules, &[]);
-    assert_eq!(program_names(&no_units), ["app"]);
+    assert!(program_names(&no_units).is_empty());
 
     // TypeScript maps (`tsconfig.json`) and standalone drafts (`source: None`)
     // do not tag composition modules as programs.

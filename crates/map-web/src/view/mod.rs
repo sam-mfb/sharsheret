@@ -433,14 +433,11 @@ fn module_facets(map: &ProjectMap, review: &Review<ModuleDescription>) -> (Strin
 ///   (`package/kind:name`), `package` is a program only when `kind` is `bin`.
 ///   An explicit `lib`, `test`, `example` or `bench` target is not a program
 ///   even if rustc compiled an example as an executable unit.
-/// - Otherwise, any in-code module with a non-test binary build unit
-///   (`{module}/bin:{name}`) in the map's evidence or coverage gaps is a
-///   program.
-/// - A bare package named in `source.target` (one package or a comma-separated
-///   list) is also a program when the map records no build units for that
-///   module (for example a binary with no recorded facts or a minimal test
-///   map). If the map records only non-binary build units for it (such as
-///   `lib:`), it is a library rather than a program.
+/// - Otherwise, an in-code module is a program only when the map's evidence
+///   or coverage gaps hold a non-test binary build unit
+///   (`{module}/bin:{name}`) for it. Missing build-unit evidence is treated
+///   as unknown rather than inferred from a bare package name in
+///   `source.target`.
 fn program_modules(map: &ProjectMap) -> BTreeSet<ModuleId> {
     let mut programs = BTreeSet::new();
     let in_code = |id: &ModuleId| {
@@ -465,7 +462,6 @@ fn program_modules(map: &ProjectMap) -> BTreeSet<ModuleId> {
         return programs;
     }
 
-    let mut units_known = BTreeSet::new();
     for entry in map.evidence.values().chain(&map.coverage_gaps) {
         let Some(unit) = &entry.build_unit else {
             continue;
@@ -477,23 +473,11 @@ fn program_modules(map: &ProjectMap) -> BTreeSet<ModuleId> {
         if !in_code(&id) {
             continue;
         }
-        if let Some((kind, name)) = rest.split_once(':')
-            && matches!(kind, "bin" | "lib" | "proc-macro")
+        if let Some(name) = rest.strip_prefix("bin:")
             && !name.is_empty()
+            && !name.contains('/')
         {
-            units_known.insert(id.clone());
-            if kind == "bin" && !name.contains('/') {
-                programs.insert(id);
-            }
-        }
-    }
-
-    if let Some(source) = &map.source {
-        for raw in source.target.split(',') {
-            let id = ModuleId(raw.to_string());
-            if in_code(&id) && !units_known.contains(&id) {
-                programs.insert(id);
-            }
+            programs.insert(id);
         }
     }
 
