@@ -10,6 +10,14 @@
 //! `combine` always returns the map it could build, with every problem it
 //! found, including those `ProjectMap::problems` finds in the result. A
 //! caller decides whether a map with problems is fit to show.
+//!
+//! `layer_warnings` finds the dependencies a draft makes point up the
+//! layers, and counts those its base already has. They are warnings, not
+//! problems.
+
+mod upward;
+
+pub use upward::{LayerWarnings, UpwardDependency, layer_warnings, upward_dependencies};
 
 use project_map::*;
 use std::collections::{BTreeMap, BTreeSet};

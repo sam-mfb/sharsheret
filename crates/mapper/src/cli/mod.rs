@@ -116,7 +116,9 @@ struct DraftArgs {
 
 #[derive(Subcommand)]
 enum DraftSubcommand {
-    /// Report the draft's problems, with file, line and column where known.
+    /// Report the draft's problems, with file, line and column where known,
+    /// and warn of each dependency it makes point up the layers, with a count
+    /// of those its base map already has. Warnings do not fail the check.
     /// Exits with status 1 if there are any.
     Check {
         /// The draft file.

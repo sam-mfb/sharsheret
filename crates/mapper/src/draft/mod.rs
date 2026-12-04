@@ -1,9 +1,12 @@
 //! Running `sst draft`: load a draft and its base map, lay the draft over
-//! the base, and check it, write its page, or preview it live. The work is
+//! the base, and check it, write its page, or preview it live. Each also
+//! gives the draft's layer warnings: dependencies the draft makes point up
+//! the layers, and how many the base map already has. They never fail a
+//! command. The work is
 //! done by map-persist, map-draft, map-web and map-preview; this module
 //! composes them. Files, the preview and the watcher are injected.
 
-use map_draft::{BaseMismatch, DraftProblem};
+use map_draft::{BaseMismatch, DraftProblem, LayerWarnings};
 use map_persist::{LoadError, MapDocument};
 use project_map::{Draft, DraftBase, MapPart, MapProblem, ProjectMap};
 use std::path::{Path, PathBuf};
@@ -68,6 +71,9 @@ pub enum DraftError {
 pub struct Build {
     /// The page, or every problem found, each as a line to show.
     pub page: Result<String, Vec<String>>,
+    /// The draft's layer warnings, each as a line to show, whether or not
+    /// it has problems. The page lists them too.
+    pub warnings: Vec<String>,
     /// The files the build read or tried to read: the draft, and its base
     /// once the draft names one.
     pub sources: Vec<PathBuf>,
@@ -77,39 +83,73 @@ pub struct Build {
 /// builds the page. A base path is relative to the draft's folder.
 pub fn build(path: &Path, files: &dyn DraftFiles) -> Build {
     let mut sources = vec![path.to_path_buf()];
-    let page = lay_over(path, files, &mut sources).map(|map| map_web::page(&map));
-    Build { page, sources }
+    let laid = lay_over(path, files, &mut sources);
+    let page = laid
+        .map
+        .map(|map| map_web::page_with_warnings(&map, &laid.warnings));
+    Build {
+        page,
+        warnings: laid.warnings,
+        sources,
+    }
 }
 
 /// Loads the draft at `path` and its base, and lays the draft over the base.
 /// Returns the combined map, or every problem found, each as a line to show.
 pub fn laid_over(path: &Path, files: &dyn DraftFiles) -> Result<ProjectMap, Vec<String>> {
-    lay_over(path, files, &mut vec![])
+    lay_over(path, files, &mut vec![]).map
 }
 
-/// As `laid_over`, adding each file it reads or tries to read to `sources`.
-fn lay_over(
-    path: &Path,
-    files: &dyn DraftFiles,
-    sources: &mut Vec<PathBuf>,
-) -> Result<ProjectMap, Vec<String>> {
-    let draft = load_draft(path, files)?;
+/// A draft laid over its base.
+struct Laid {
+    /// The combined map, or every problem found, each as a line to show.
+    map: Result<ProjectMap, Vec<String>>,
+    /// The layer warnings, once the draft and its base are read.
+    warnings: Vec<String>,
+}
+
+impl Laid {
+    fn failed(problems: Vec<String>) -> Self {
+        Laid {
+            map: Err(problems),
+            warnings: vec![],
+        }
+    }
+}
+
+/// As `laid_over`, with the layer warnings, adding each file it reads or
+/// tries to read to `sources`.
+fn lay_over(path: &Path, files: &dyn DraftFiles, sources: &mut Vec<PathBuf>) -> Laid {
+    let draft = match load_draft(path, files) {
+        Ok(draft) => draft,
+        Err(problems) => return Laid::failed(problems),
+    };
     let base = match &draft.base {
         DraftBase::Saved(base) => {
             let base_path = path.parent().unwrap_or(Path::new("")).join(base);
             sources.push(base_path.clone());
-            Some(load_map(&base_path, files)?)
+            match load_map(&base_path, files) {
+                Ok(map) => Some(map),
+                Err(problems) => return Laid::failed(problems),
+            }
         }
         DraftBase::None { .. } => None,
     };
-    let combined = map_draft::combine(&draft, base.as_ref()).map_err(|mismatch| {
-        vec![format!(
-            "{}: {}",
-            path.display(),
-            describe_mismatch(&mismatch)
-        )]
-    })?;
-    if combined.problems.is_empty() {
+    let combined = match map_draft::combine(&draft, base.as_ref()) {
+        Ok(combined) => combined,
+        Err(mismatch) => {
+            return Laid::failed(vec![format!(
+                "{}: {}",
+                path.display(),
+                describe_mismatch(&mismatch)
+            )]);
+        }
+    };
+    let warnings = describe_layer_warnings(
+        &map_draft::layer_warnings(&combined.map, base.as_ref()),
+        base.is_some(),
+    );
+    let map = if combined.problems.is_empty() {
         Ok(combined.map)
     } else {
         Err(combined
@@ -117,12 +157,40 @@ fn lay_over(
             .iter()
             .map(|problem| format!("{}: {}", path.display(), describe(problem)))
             .collect())
-    }
+    };
+    Laid { map, warnings }
 }
 
-/// `sst draft check`: reports each problem, and fails if there are any.
+/// The layer warnings in words: one line for each dependency the draft
+/// makes point up the layers, then, over a base, how many the base has.
+pub fn describe_layer_warnings(warnings: &LayerWarnings, over_base: bool) -> Vec<String> {
+    let mut lines: Vec<String> = warnings
+        .draft
+        .iter()
+        .map(|upward| {
+            format!(
+                "warning: module {} in layer {} uses module {} in layer {}, which is listed above it; layers run from top to bottom, so a module's layer should sit at or above every layer it uses",
+                upward.dependency.from.0, upward.from_layer.0, upward.dependency.to.0, upward.to_layer.0
+            )
+        })
+        .collect();
+    if over_base {
+        lines.push(match warnings.base {
+            1 => "the base map already has 1 dependency that points up the layers".into(),
+            count => {
+                format!("the base map already has {count} dependencies that point up the layers")
+            }
+        });
+    }
+    lines
+}
+
+/// `sst draft check`: reports each layer warning and each problem, and
+/// fails if there are problems. Warnings alone do not fail it.
 pub fn check(draft: &Path, files: &mut dyn DraftFiles) -> Result<(), DraftError> {
-    match build(draft, files).page {
+    let built = build(draft, files);
+    note_warnings(draft, files, &built.warnings);
+    match built.page {
         Ok(_) => {
             files.note(&format!("{}: no problems", draft.display()));
             Ok(())
@@ -132,9 +200,11 @@ pub fn check(draft: &Path, files: &mut dyn DraftFiles) -> Result<(), DraftError>
 }
 
 /// `sst draft render`: writes the page to `out`, or reports each problem and
-/// fails.
+/// fails. It reports the layer warnings either way; the page lists them too.
 pub fn render(draft: &Path, out: &Path, files: &mut dyn DraftFiles) -> Result<(), DraftError> {
-    match build(draft, files).page {
+    let built = build(draft, files);
+    note_warnings(draft, files, &built.warnings);
+    match built.page {
         Ok(page) => {
             files
                 .write(out, &page)
@@ -146,6 +216,12 @@ pub fn render(draft: &Path, out: &Path, files: &mut dyn DraftFiles) -> Result<()
             Ok(())
         }
         Err(problems) => report(files, problems),
+    }
+}
+
+fn note_warnings(draft: &Path, files: &mut dyn DraftFiles, warnings: &[String]) {
+    for warning in warnings {
+        files.note(&format!("{}: {warning}", draft.display()));
     }
 }
 

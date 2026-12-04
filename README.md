@@ -92,7 +92,7 @@ target/debug/sst map crates/project-graph-typescript/sample --language typescrip
 A draft is a file of proposed modules, dependencies and routes, either standing alone or laid over a saved map. `docs/architecture/sharsheret.toml` is the project's hand-written architecture draft:
 
 ```sh
-target/debug/sst draft check docs/architecture/sharsheret.toml     # problems, with line and column
+target/debug/sst draft check docs/architecture/sharsheret.toml     # problems, with line and column; layer warnings
 target/debug/sst draft render docs/architecture/sharsheret.toml --out target/draft.html
 target/debug/sst draft preview docs/architecture/sharsheret.toml   # http://127.0.0.1:8000/, reloads on save
 ```

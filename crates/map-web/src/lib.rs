@@ -16,6 +16,8 @@
 //! Unreviewed and deferred subjects stay on the map, marked as such. Deferred
 //! routes are labeled "set aside" with their reasons, grouped by reason in
 //! folded lists. Route totals separate judged, set-aside and unreviewed routes.
+//! [`page_with_warnings`] also lists warnings above the map, such as a
+//! draft's layer warnings.
 
 mod view;
 
@@ -30,9 +32,17 @@ const SCRIPT_SLOT: &str = "__VIEWER_SCRIPT__";
 
 /// The HTML page presenting `map`.
 pub fn page(map: &ProjectMap) -> String {
+    page_with_warnings(map, &[])
+}
+
+/// The HTML page presenting `map`, listing `warnings`, one line each, above
+/// the map. With no warnings it is the same page as [`page`].
+pub fn page_with_warnings(map: &ProjectMap, warnings: &[String]) -> String {
+    let mut view = view::view(map);
+    view.warnings = warnings.to_vec();
     // The view holds only strings, numbers, booleans and string-keyed maps,
     // which serde_json always serializes.
-    let data = serde_json::to_string(&view::view(map)).expect("the map view serializes to JSON");
+    let data = serde_json::to_string(&view).expect("the map view serializes to JSON");
     // The script slot is filled first: the map data may contain either slot's text,
     // while the template's data slot precedes the script slot.
     TEMPLATE
