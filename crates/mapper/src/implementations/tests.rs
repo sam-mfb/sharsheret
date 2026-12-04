@@ -75,3 +75,67 @@ fn an_invalid_fixed_layer_list_is_refused_before_any_evaluator_is_built() {
         );
     }
 }
+
+#[test]
+fn reuse_answers_rejects_overlapping_directories_and_missing_workbook() {
+    let installed = Installed {
+        anthropic_api_key: None,
+        local_paths: vec![],
+    };
+    let root = std::env::temp_dir().join(format!("sst-impl-reuse-overlap-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let old_wb = root.join("old-wb");
+    std::fs::create_dir_all(&old_wb).unwrap();
+
+    let mut overlapping = vec![
+        old_wb.clone(),
+        old_wb.join("answers"),
+        old_wb.join("nested/new"),
+        root.clone(),
+    ];
+    #[cfg(unix)]
+    {
+        let link = root.join("old-link");
+        std::os::unix::fs::symlink(&old_wb, &link).unwrap();
+        overlapping.push(link.join("answers"));
+    }
+
+    for workbook in overlapping {
+        let choice = EvaluatorChoice::Manual {
+            workbook: workbook.clone(),
+            agent: Agent::None,
+            reuse_answers: Some(old_wb.clone()),
+        };
+        let Err(error) = installed.evaluator(&choice, &selection(), &LayerPlan::Proposed) else {
+            panic!(
+                "overlapping destination {} must be refused",
+                workbook.display()
+            )
+        };
+        assert!(
+            error.0.contains("must not overlap"),
+            "workbook {}: {}",
+            workbook.display(),
+            error.0
+        );
+    }
+
+    // Sibling with a shared prefix is NOT overlapping (fails only because
+    // `old-wb` has no `workbook.json` yet).
+    let sibling = EvaluatorChoice::Manual {
+        workbook: root.join("old-wb-2"),
+        agent: Agent::None,
+        reuse_answers: Some(old_wb.clone()),
+    };
+    let Err(error) = installed.evaluator(&sibling, &selection(), &LayerPlan::Proposed) else {
+        panic!("missing old workbook.json must be refused")
+    };
+    assert!(
+        error
+            .0
+            .contains("there is no workbook to reuse answers from"),
+        "{}",
+        error.0
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}

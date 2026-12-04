@@ -243,3 +243,116 @@ fn an_answer_the_checks_refuse_exits_with_status_1() {
     assert_eq!(missing.status.code(), Some(2));
     assert!(text(&missing.stderr).contains("there is no workbook"));
 }
+
+fn snapshot_dir(root: &Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
+    fn walk(base: &Path, dir: &Path, out: &mut std::collections::BTreeMap<PathBuf, Vec<u8>>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let entry = entry.unwrap();
+            let path = entry.path();
+            if path.is_dir() {
+                walk(base, &path, out);
+            } else {
+                let rel = path.strip_prefix(base).unwrap().to_path_buf();
+                out.insert(rel, std::fs::read(&path).unwrap());
+            }
+        }
+    }
+    let mut out = std::collections::BTreeMap::new();
+    walk(root, root, &mut out);
+    out
+}
+
+#[test]
+fn reuse_answers_rebuilds_with_no_agent_and_drops_answers_that_fail_checks() {
+    let dir = scratch("reuse-answers");
+    let wb1 = dir.join("wb1");
+    let wb1_str = wb1.display().to_string();
+    let out1 = dir.join("map1.toml");
+
+    // 1. Build and answer the initial workbook.
+    let first = sst(&map_args(&wb1_str, &out1, &[]));
+    assert_eq!(first.status.code(), Some(1), "{}", text(&first.stderr));
+    answer(&wb1_str);
+    let built1 = sst(&map_args(&wb1_str, &out1, &[]));
+    assert!(built1.status.success(), "{}", text(&built1.stderr));
+    let wb1_snapshot = snapshot_dir(&wb1);
+
+    // `sst eval help` documents `--reuse-answers`.
+    let help = sst(&["eval", "--workbook", &wb1_str, "help"]);
+    assert!(help.status.success());
+    assert!(
+        text(&help.stdout).contains("--reuse-answers"),
+        "{}",
+        text(&help.stdout)
+    );
+
+    // 2. Reuse answers into a fresh workbook (`wb2`): completes in one shot
+    // with `--agent none` (no agent run) and leaves `wb1` untouched.
+    let wb2 = dir.join("wb2");
+    let wb2_str = wb2.display().to_string();
+    let out2 = dir.join("map2.toml");
+    let reused = sst(&map_args(
+        &wb2_str,
+        &out2,
+        &["--reuse-answers", &wb1_str, "--agent", "none"],
+    ));
+    assert!(reused.status.success(), "stderr: {}", text(&reused.stderr));
+    let stderr = text(&reused.stderr);
+    assert!(
+        stderr.contains("copied, 0 dropped")
+            && stderr.contains("All answers reused; no agent run needed."),
+        "{stderr}"
+    );
+    assert!(out2.exists());
+    assert_eq!(snapshot_dir(&wb1), wb1_snapshot);
+
+    // 3. Copy `wb1` into `wb_polluted` and inject a local-path violation into
+    // one answer: `--reuse-answers` drops that answer with the reason, keeps
+    // the rest, does not auto-submit, and leaves `wb_polluted` untouched.
+    let wb_polluted = dir.join("wb_polluted");
+    for (rel, bytes) in &wb1_snapshot {
+        let dest = wb_polluted.join(rel);
+        std::fs::create_dir_all(dest.parent().unwrap()).unwrap();
+        std::fs::write(dest, bytes).unwrap();
+    }
+    let answers_dir = wb_polluted.join("answers");
+    let mut polluted_any = false;
+    for entry in std::fs::read_dir(&answers_dir).unwrap() {
+        let path = entry.unwrap().path();
+        let content = std::fs::read_to_string(&path).unwrap();
+        if content.contains("installer calls the contract") {
+            std::fs::write(
+                &path,
+                content.replace(
+                    "installer calls the contract",
+                    "reads /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+                ),
+            )
+            .unwrap();
+            polluted_any = true;
+            break;
+        }
+    }
+    assert!(polluted_any, "found relationship answer to pollute");
+    let polluted_snapshot = snapshot_dir(&wb_polluted);
+
+    let wb3 = dir.join("wb3");
+    let wb3_str = wb3.display().to_string();
+    let out3 = dir.join("map3.toml");
+    let wb_polluted_str = wb_polluted.display().to_string();
+    let partial = sst(&map_args(
+        &wb3_str,
+        &out3,
+        &["--reuse-answers", &wb_polluted_str, "--agent", "none"],
+    ));
+    assert_eq!(partial.status.code(), Some(1), "{}", text(&partial.stderr));
+    let stderr = text(&partial.stderr);
+    assert!(
+        stderr.contains("1 dropped")
+            && stderr.contains("expanded environment variable")
+            && stderr.contains("were not submitted"),
+        "{stderr}"
+    );
+    assert!(!out3.exists());
+    assert_eq!(snapshot_dir(&wb_polluted), polluted_snapshot);
+}

@@ -328,7 +328,9 @@ heredoc (`<<'EOF' ... EOF`), or from a file (`<path>`). Never put free text in
 double quotes: the shell expands `$VAR` (such as `$PATH`) and backticks into
 the recorded answer. Only one of `--concern-file` and `--reason-file` may read `-`.
 Routes may be named by their workbook handle (route:<id>) or by the route ID shown in map.toml.
-Each answer is checked when it is recorded. A problem refuses it; a warning keeps it.",
+Each answer is checked when it is recorded. A problem refuses it; a warning keeps it.
+To reuse still-valid answers from an older workbook on a new commit (read-only),
+run `sst map --workbook <new dir> --reuse-answers <old dir>`.",
         c = command
     )
 }
@@ -652,7 +654,7 @@ fn print_findings(out: &mut dyn Write, label: &str, findings: &[Finding]) -> std
     Ok(())
 }
 
-fn subject_text(subject: &checking::Subject) -> String {
+pub(crate) fn subject_text(subject: &checking::Subject) -> String {
     use checking::Subject;
     match subject {
         Subject::Module(module) => format!("module:{module}"),

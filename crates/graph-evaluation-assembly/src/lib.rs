@@ -14,6 +14,7 @@
 pub mod answers;
 pub mod checking;
 pub mod handles;
+pub mod reuse;
 pub mod workbook;
 
 /// A small graph for consumers' tests.

@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 /// A command the program can run.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Command {
-    Map(MapCommand),
+    Map(Box<MapCommand>),
     Eval(EvalCommand),
     Draft(DraftCommand),
     Show(ShowCommand),
@@ -47,7 +47,9 @@ where
     };
     let cli = Cli::try_parse_from(args).map_err(outcome)?;
     Ok(match cli.command {
-        CliCommand::Map(args) => Command::Map(args.into_command(current_dir).map_err(outcome)?),
+        CliCommand::Map(args) => {
+            Command::Map(Box::new(args.into_command(current_dir).map_err(outcome)?))
+        }
         CliCommand::Eval(args) => Command::Eval(EvalCommand {
             workbook: current_dir.join(args.workbook),
             arguments: args.arguments,
@@ -72,7 +74,7 @@ struct Cli {
 #[derive(Subcommand)]
 enum CliCommand {
     /// Analyze a project build, evaluate it and show its map.
-    Map(MapArgs),
+    Map(Box<MapArgs>),
     /// Read a manual evaluation's workbook and record answers. Run
     /// `sst eval --workbook <dir> help` for its commands.
     Eval(EvalArgs),
@@ -186,6 +188,10 @@ struct MapArgs {
     /// `wait` waits for a submission. `claude` runs Claude Code.
     #[arg(long, value_enum)]
     agent: Option<AgentArg>,
+    /// For the manual evaluator: an older workbook directory (read-only) to
+    /// copy still-valid answers from when starting a fresh workbook.
+    #[arg(long)]
+    reuse_answers: Option<PathBuf>,
     /// Fix the map's layers in advance, from top to bottom, separated by
     /// commas. Every module judgment must name one of them. Without this or
     /// --draft, the evaluator proposes the layers.
@@ -240,6 +246,7 @@ impl MapArgs {
                     Some(AgentArg::Wait) => Agent::Wait,
                     Some(AgentArg::Claude) => Agent::Claude,
                 },
+                reuse_answers: self.reuse_answers.map(|path| current_dir.join(path)),
             },
             (EvaluatorArg::Manual, None) => {
                 return Err(Cli::command().error(
@@ -247,11 +254,13 @@ impl MapArgs {
                     "--evaluator manual needs --workbook <dir>",
                 ));
             }
-            (EvaluatorArg::Llm, None) if self.agent.is_none() => EvaluatorChoice::Llm,
+            (EvaluatorArg::Llm, None) if self.agent.is_none() && self.reuse_answers.is_none() => {
+                EvaluatorChoice::Llm
+            }
             (EvaluatorArg::Llm, _) => {
                 return Err(Cli::command().error(
                     ErrorKind::ArgumentConflict,
-                    "--workbook and --agent apply only to --evaluator manual",
+                    "--workbook, --agent and --reuse-answers apply only to --evaluator manual",
                 ));
             }
         };

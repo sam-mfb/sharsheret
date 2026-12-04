@@ -419,3 +419,344 @@ fn manual_evaluator_refuses_submitted_answers_with_local_paths() {
         error.message
     );
 }
+
+/// Shared in-memory buffer for capturing reuse reports from `ManualEvaluator`.
+#[derive(Clone, Default)]
+struct Capture(Rc<RefCell<Vec<u8>>>);
+
+impl Capture {
+    fn text(&self) -> String {
+        String::from_utf8(self.0.borrow().clone()).unwrap()
+    }
+}
+
+impl std::io::Write for Capture {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.borrow_mut().extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Recursively snapshots every file's relative path and bytes under `root` to
+/// prove an old workbook directory is never modified.
+fn snapshot_dir(root: &std::path::Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
+    fn walk(
+        base: &std::path::Path,
+        dir: &std::path::Path,
+        out: &mut std::collections::BTreeMap<PathBuf, Vec<u8>>,
+    ) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let entry = entry.unwrap();
+            let path = entry.path();
+            if path.is_dir() {
+                walk(base, &path, out);
+            } else {
+                let rel = path.strip_prefix(base).unwrap().to_path_buf();
+                out.insert(rel, std::fs::read(&path).unwrap());
+            }
+        }
+    }
+    let mut out = std::collections::BTreeMap::new();
+    walk(root, root, &mut out);
+    out
+}
+
+#[test]
+fn reuse_same_graph_at_a_different_commit_reuses_everything_with_no_agent_run() {
+    let old_scratch = Scratch::new();
+    let old_agent = ScriptedAgent {
+        root: old_scratch.0.clone(),
+        lines: full_session(),
+        tasks: Rc::default(),
+    };
+    evaluator(&old_scratch.0, Box::new(old_agent))
+        .evaluate(&fixture::graph())
+        .unwrap();
+    let old_snapshot = snapshot_dir(&old_scratch.0);
+
+    // Same graph structure at a different commit / graph ID.
+    let mut new_graph = fixture::graph();
+    new_graph.id = GraphId("fixture@2".into());
+    new_graph.build.source_revision = "commit-2".into();
+
+    let new_scratch = Scratch::new();
+    let report = Capture::default();
+    // `Failing` would error if the agent were ever invoked.
+    let evaluation = evaluator(&new_scratch.0, Box::new(Failing))
+        .with_reuse(
+            Box::new(DirStore::new(&old_scratch.0)),
+            Box::new(report.clone()),
+        )
+        .evaluate(&new_graph)
+        .unwrap();
+
+    assert_eq!(evaluation.graph, GraphId("fixture@2".into()));
+    assert_eq!(evaluation.modules.len(), 3);
+    assert_eq!(evaluation.relationships.len(), 2);
+    assert_eq!(evaluation.set_aside.len(), 1);
+    let report_text = report.text();
+    assert!(
+        report_text.contains("7 copied, 0 dropped")
+            && report_text.contains("All answers reused; no agent run needed."),
+        "{report_text}"
+    );
+    // The old workbook directory is strictly read-only.
+    assert_eq!(snapshot_dir(&old_scratch.0), old_snapshot);
+}
+
+#[test]
+fn reuse_on_changed_graph_drops_stale_answers_and_leaves_the_rest_for_the_agent() {
+    let old_scratch = Scratch::new();
+    let old_agent = ScriptedAgent {
+        root: old_scratch.0.clone(),
+        lines: full_session(),
+        tasks: Rc::default(),
+    };
+    evaluator(&old_scratch.0, Box::new(old_agent))
+        .evaluate(&fixture::graph())
+        .unwrap();
+    let old_snapshot = snapshot_dir(&old_scratch.0);
+
+    // Changed graph: `r-write` and `r-wire` are gone.
+    let mut new_graph = fixture::graph();
+    new_graph.id = GraphId("fixture@2".into());
+    new_graph
+        .routes
+        .remove(&project_graph::RouteId("r-write".into()));
+    new_graph
+        .routes
+        .remove(&project_graph::RouteId("r-wire".into()));
+
+    let new_scratch = Scratch::new();
+    let report = Capture::default();
+    let error = evaluator(&new_scratch.0, Box::new(ReturnAtOnce))
+        .with_reuse(
+            Box::new(DirStore::new(&old_scratch.0)),
+            Box::new(report.clone()),
+        )
+        .evaluate(&new_graph)
+        .unwrap_err();
+    assert!(
+        error.message.contains("were not submitted"),
+        "{}",
+        error.message
+    );
+
+    let report_text = report.text();
+    assert!(report_text.contains("4 copied, 3 dropped"), "{report_text}");
+    assert!(
+        report_text.contains("Dropped module:app:")
+            && report_text.contains("Dropped relationship routes/app+disk#1:")
+            && report_text.contains("Dropped route:r-write as set aside:"),
+        "{report_text}"
+    );
+
+    // Valid answers were saved in the new workbook; stale ones were left unanswered.
+    let new_store = DirStore::new(&new_scratch.0);
+    let carried = new_store.load_answers().unwrap();
+    assert!(carried.contains_key(&crate::workbook::PieceId::clusters()));
+    assert!(carried.contains_key(&crate::workbook::PieceId::module("disk")));
+    assert!(carried.contains_key(&crate::workbook::PieceId::module("store")));
+    assert!(!carried.contains_key(&crate::workbook::PieceId::module("app")));
+    assert!(!new_store.submitted().unwrap());
+    assert_eq!(snapshot_dir(&old_scratch.0), old_snapshot);
+
+    // Answer the remaining module (`app`), submit, and resume even with `--reuse-answers`
+    // still passed: resuming keeps the new answer rather than overwriting it.
+    for line in [
+        vec![
+            "defer",
+            "app",
+            "--reason",
+            "No routes remain for app after refactor.",
+        ],
+        vec!["submit"],
+    ] {
+        let args: Vec<String> = line.iter().map(|s| s.to_string()).collect();
+        assert_eq!(
+            commands::run("sst eval", &args, &new_store, &mut Vec::new()).unwrap(),
+            Outcome::Done
+        );
+    }
+    let resume_report = Capture::default();
+    let evaluation = evaluator(&new_scratch.0, Box::new(Failing))
+        .with_reuse(
+            Box::new(DirStore::new(&old_scratch.0)),
+            Box::new(resume_report.clone()),
+        )
+        .evaluate(&new_graph)
+        .unwrap();
+    assert!(matches!(
+        &evaluation.modules[&ModuleId("app".into())],
+        Decision::Deferred { reason } if reason.contains("refactor")
+    ));
+    assert!(
+        resume_report.text().contains("Resuming existing workbook"),
+        "{}",
+        resume_report.text()
+    );
+    assert_eq!(snapshot_dir(&old_scratch.0), old_snapshot);
+}
+
+#[test]
+fn reuse_drops_old_answers_that_now_fail_checks_including_local_paths() {
+    let old_scratch = Scratch::new();
+    let old_agent = ScriptedAgent {
+        root: old_scratch.0.clone(),
+        lines: full_session(),
+        tasks: Rc::default(),
+    };
+    evaluator(&old_scratch.0, Box::new(old_agent))
+        .evaluate(&fixture::graph())
+        .unwrap();
+
+    // Pollute an answer in the old workbook with an expanded `$PATH` (as from
+    // before #87).
+    let polluted_path = old_scratch.0.join("answers/module_2fstore.json");
+    let polluted = std::fs::read_to_string(&polluted_path).unwrap().replace(
+        "Only one item is visible.",
+        "Reads /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin.",
+    );
+    std::fs::write(&polluted_path, polluted).unwrap();
+    let old_snapshot = snapshot_dir(&old_scratch.0);
+
+    let mut new_graph = fixture::graph();
+    new_graph.id = GraphId("fixture@2".into());
+    let new_scratch = Scratch::new();
+    let report = Capture::default();
+    let error = evaluator(&new_scratch.0, Box::new(ReturnAtOnce))
+        .with_reuse(
+            Box::new(DirStore::new(&old_scratch.0)),
+            Box::new(report.clone()),
+        )
+        .evaluate(&new_graph)
+        .unwrap_err();
+    assert!(
+        error.message.contains("were not submitted"),
+        "{}",
+        error.message
+    );
+    let report_text = report.text();
+    assert!(report_text.contains("6 copied, 1 dropped"), "{report_text}");
+    assert!(
+        report_text.contains("Dropped module:store:")
+            && report_text.contains("expanded environment variable"),
+        "{report_text}"
+    );
+    let new_store = DirStore::new(&new_scratch.0);
+    let carried = new_store.load_answers().unwrap();
+    assert!(!carried.contains_key(&crate::workbook::PieceId::module("store")));
+    assert!(carried.contains_key(&crate::workbook::PieceId::module("disk")));
+    assert!(!new_store.submitted().unwrap());
+    assert_eq!(snapshot_dir(&old_scratch.0), old_snapshot);
+}
+
+#[test]
+fn reuse_does_not_auto_submit_when_a_surviving_handle_changes_target() {
+    let old_scratch = Scratch::new();
+    let old_agent = ScriptedAgent {
+        root: old_scratch.0.clone(),
+        lines: full_session(),
+        tasks: Rc::default(),
+    };
+    evaluator(&old_scratch.0, Box::new(old_agent))
+        .evaluate(&fixture::graph())
+        .unwrap();
+    let old_snapshot = snapshot_dir(&old_scratch.0);
+
+    // Same handles (`fact:f-write`, `route:r-write`), different external target.
+    let mut new_graph = fixture::graph();
+    new_graph.id = GraphId("fixture@2".into());
+    new_graph
+        .facts
+        .get_mut(&project_graph::FactId("f-write".into()))
+        .unwrap()
+        .object = project_graph::Endpoint::External("std::process::exit".into());
+    new_graph
+        .routes
+        .get_mut(&project_graph::RouteId("r-write".into()))
+        .unwrap()
+        .origin = project_graph::Endpoint::External("std::process::exit".into());
+
+    let new_scratch = Scratch::new();
+    let report = Capture::default();
+    let error = evaluator(&new_scratch.0, Box::new(ReturnAtOnce))
+        .with_reuse(
+            Box::new(DirStore::new(&old_scratch.0)),
+            Box::new(report.clone()),
+        )
+        .evaluate(&new_graph)
+        .unwrap_err();
+    assert!(
+        error.message.contains("were not submitted"),
+        "{}",
+        error.message
+    );
+    let report_text = report.text();
+    assert!(report_text.contains("6 copied, 1 dropped"), "{report_text}");
+    assert!(
+        report_text
+            .contains("Dropped route:r-write as set aside: route:r-write changed in the new graph"),
+        "{report_text}"
+    );
+    assert_eq!(snapshot_dir(&old_scratch.0), old_snapshot);
+}
+
+#[test]
+fn reuse_rejects_overlapping_destination_and_keeps_source_workbook_unchanged() {
+    let container = Scratch::new();
+    let old_dir = container.0.join("old-wb");
+    let old_agent = ScriptedAgent {
+        root: old_dir.clone(),
+        lines: full_session(),
+        tasks: Rc::default(),
+    };
+    evaluator(&old_dir, Box::new(old_agent))
+        .evaluate(&fixture::graph())
+        .unwrap();
+    let old_snapshot = snapshot_dir(&old_dir);
+    let old_answers_before = DirStore::new(&old_dir).load_answers().unwrap();
+
+    let mut new_graph = fixture::graph();
+    new_graph.id = GraphId("fixture@2".into());
+
+    let mut overlapping_destinations = vec![
+        old_dir.clone(),
+        old_dir.join("answers"),
+        old_dir.join("nested/sub"),
+        container.0.clone(),
+    ];
+    #[cfg(unix)]
+    {
+        let link = container.0.join("link-to-old");
+        std::os::unix::fs::symlink(&old_dir, &link).unwrap();
+        overlapping_destinations.push(link.join("answers"));
+        overlapping_destinations.push(link.join("missing/../answers"));
+    }
+
+    for dest in overlapping_destinations {
+        let error = evaluator(&dest, Box::new(Failing))
+            .with_reuse(
+                Box::new(DirStore::new(&old_dir)),
+                Box::new(Capture::default()),
+            )
+            .evaluate(&new_graph)
+            .unwrap_err();
+        assert!(
+            error.message.contains("must not overlap"),
+            "dest {}: {}",
+            dest.display(),
+            error.message
+        );
+        // The read-only source workbook stays byte-for-byte intact and readable.
+        assert_eq!(snapshot_dir(&old_dir), old_snapshot);
+        assert_eq!(
+            DirStore::new(&old_dir).load_answers().unwrap(),
+            old_answers_before
+        );
+    }
+}

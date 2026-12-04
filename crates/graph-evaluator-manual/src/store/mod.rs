@@ -14,18 +14,23 @@ use crate::answers::{Answers, PieceAnswers};
 use crate::workbook::{PieceId, Workbook};
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
-pub trait WorkbookStore {
+/// Read-only view of a workbook store, used when reusing answers from an older
+/// workbook so the older workbook is never modified.
+pub trait WorkbookReader {
     /// Where the workbook is, for people and agents to find it.
     fn location(&self) -> String;
     /// The stored workbook, or `None` if there is none yet.
     fn load_workbook(&self) -> Result<Option<Workbook>, StoreError>;
+    fn load_answers(&self) -> Result<Answers, StoreError>;
+    fn submitted(&self) -> Result<bool, StoreError>;
+}
+
+pub trait WorkbookStore: WorkbookReader {
     /// Stores a workbook and its instructions. Stored answers are kept.
     fn save_workbook(&self, workbook: &Workbook, instructions: &str) -> Result<(), StoreError>;
-    fn load_answers(&self) -> Result<Answers, StoreError>;
     fn save_answers(&self, piece: &PieceId, answers: &PieceAnswers) -> Result<(), StoreError>;
-    fn submitted(&self) -> Result<bool, StoreError>;
     fn set_submitted(&self, submitted: bool) -> Result<(), StoreError>;
 }
 
@@ -62,7 +67,7 @@ impl DirStore {
     }
 }
 
-impl WorkbookStore for DirStore {
+impl WorkbookReader for DirStore {
     fn location(&self) -> String {
         self.root.display().to_string()
     }
@@ -76,21 +81,6 @@ impl WorkbookStore for DirStore {
         serde_json::from_str(&text)
             .map(Some)
             .map_err(|e| error("read", &path, e))
-    }
-
-    fn save_workbook(&self, workbook: &Workbook, instructions: &str) -> Result<(), StoreError> {
-        let pieces = self.path(&["pieces"]);
-        if pieces.exists() {
-            fs::remove_dir_all(&pieces).map_err(|e| error("clear", &pieces, e))?;
-        }
-        for (index, piece) in workbook.pieces.iter().enumerate() {
-            let name = format!("{:03}-{}.txt", index + 1, file_name(&piece.id.0));
-            write(&pieces.join(name), &piece.pages.join("\n\n----\n\n"))?;
-        }
-        write(&self.path(&["INSTRUCTIONS.md"]), instructions)?;
-        let text =
-            serde_json::to_string_pretty(workbook).map_err(|e| error("encode", &self.root, e))?;
-        write(&self.path(&["workbook.json"]), &text)
     }
 
     fn load_answers(&self) -> Result<Answers, StoreError> {
@@ -121,6 +111,27 @@ impl WorkbookStore for DirStore {
         Ok(answers)
     }
 
+    fn submitted(&self) -> Result<bool, StoreError> {
+        Ok(self.path(&["submitted"]).exists())
+    }
+}
+
+impl WorkbookStore for DirStore {
+    fn save_workbook(&self, workbook: &Workbook, instructions: &str) -> Result<(), StoreError> {
+        let pieces = self.path(&["pieces"]);
+        if pieces.exists() {
+            fs::remove_dir_all(&pieces).map_err(|e| error("clear", &pieces, e))?;
+        }
+        for (index, piece) in workbook.pieces.iter().enumerate() {
+            let name = format!("{:03}-{}.txt", index + 1, file_name(&piece.id.0));
+            write(&pieces.join(name), &piece.pages.join("\n\n----\n\n"))?;
+        }
+        write(&self.path(&["INSTRUCTIONS.md"]), instructions)?;
+        let text =
+            serde_json::to_string_pretty(workbook).map_err(|e| error("encode", &self.root, e))?;
+        write(&self.path(&["workbook.json"]), &text)
+    }
+
     fn save_answers(&self, piece: &PieceId, answers: &PieceAnswers) -> Result<(), StoreError> {
         let path = self.path(&["answers", &format!("{}.json", file_name(&piece.0))]);
         if path.exists() {
@@ -137,10 +148,6 @@ impl WorkbookStore for DirStore {
         };
         let text = serde_json::to_string_pretty(&file).map_err(|e| error("encode", &path, e))?;
         write(&path, &text)
-    }
-
-    fn submitted(&self) -> Result<bool, StoreError> {
-        Ok(self.path(&["submitted"]).exists())
     }
 
     fn set_submitted(&self, submitted: bool) -> Result<(), StoreError> {
@@ -187,6 +194,69 @@ fn write(path: &Path, text: &str) -> Result<(), StoreError> {
     let temporary = path.with_extension("partial");
     fs::write(&temporary, text).map_err(|e| error("write", &temporary, e))?;
     fs::rename(&temporary, path).map_err(|e| error("write", path, e))
+}
+
+/// Whether two directory paths overlap (are the same directory or one lies
+/// inside the other), resolving symlinks through the deepest existing ancestor
+/// so non-existent destination paths under symlinked parents are caught too.
+pub fn directories_overlap(a: &Path, b: &Path) -> bool {
+    let ra = resolve_for_overlap(a);
+    let rb = resolve_for_overlap(b);
+    ra.starts_with(&rb) || rb.starts_with(&ra)
+}
+
+fn resolve_for_overlap(path: &Path) -> PathBuf {
+    let absolute = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        match std::env::current_dir() {
+            Ok(cwd) => cwd.join(path),
+            Err(_) => path.to_path_buf(),
+        }
+    };
+    let mut tail = Vec::new();
+    let mut cur = absolute.as_path();
+    let base = loop {
+        if let Ok(canonical) = fs::canonicalize(cur) {
+            break canonical;
+        }
+        let Some(parent) = cur.parent() else {
+            return normalize_lexical(&absolute);
+        };
+        if let Some(last) = cur.components().next_back() {
+            tail.push(last.as_os_str().to_os_string());
+        }
+        if parent == cur {
+            return normalize_lexical(&absolute);
+        }
+        cur = parent;
+    };
+    let mut resolved = base;
+    for part in tail.into_iter().rev() {
+        if part == "." {
+            continue;
+        }
+        if part == ".." {
+            resolved.pop();
+        } else {
+            resolved.push(part);
+        }
+    }
+    resolved
+}
+
+fn normalize_lexical(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
 }
 
 #[cfg(test)]

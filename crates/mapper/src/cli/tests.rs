@@ -34,7 +34,7 @@ fn map_arguments_become_a_map_command() {
     .unwrap();
     assert_eq!(
         command,
-        Command::Map(MapCommand {
+        Command::Map(Box::new(MapCommand {
             selection: BuildSelection {
                 root: "/src/project".into(),
                 target: "tsconfig.json".into(),
@@ -46,7 +46,7 @@ fn map_arguments_become_a_map_command() {
             out: "map.toml".into(),
             page: Some("map.html".into()),
             serve: Some("127.0.0.1:8080".parse().unwrap()),
-        })
+        }))
     );
 }
 
@@ -109,14 +109,22 @@ fn the_manual_evaluator_takes_its_workbook() {
         };
         command.evaluator
     };
-    let manual = |agent| EvaluatorChoice::Manual {
+    let manual = |agent, reuse_answers| EvaluatorChoice::Manual {
         workbook: "/home/someone/work/wb".into(),
         agent,
+        reuse_answers,
     };
-    assert_eq!(evaluator(&[]), manual(Agent::None));
-    assert_eq!(evaluator(&["--agent", "none"]), manual(Agent::None));
-    assert_eq!(evaluator(&["--agent", "wait"]), manual(Agent::Wait));
-    assert_eq!(evaluator(&["--agent", "claude"]), manual(Agent::Claude));
+    assert_eq!(evaluator(&[]), manual(Agent::None, None));
+    assert_eq!(evaluator(&["--agent", "none"]), manual(Agent::None, None));
+    assert_eq!(evaluator(&["--agent", "wait"]), manual(Agent::Wait, None));
+    assert_eq!(
+        evaluator(&["--agent", "claude"]),
+        manual(Agent::Claude, None)
+    );
+    assert_eq!(
+        evaluator(&["--reuse-answers", "old-wb"]),
+        manual(Agent::None, Some("/home/someone/work/old-wb".into()))
+    );
 }
 
 #[test]
@@ -132,6 +140,8 @@ fn a_workbook_for_another_evaluator_is_a_mistake() {
     assert!(!outcome.requested);
     assert!(outcome.text.contains("apply only to --evaluator manual"));
     let outcome = parse(map_args(&["--evaluator", "llm", "--agent", "wait"])).unwrap_err();
+    assert!(outcome.text.contains("apply only to --evaluator manual"));
+    let outcome = parse(map_args(&["--evaluator", "llm", "--reuse-answers", "old"])).unwrap_err();
     assert!(outcome.text.contains("apply only to --evaluator manual"));
 }
 
