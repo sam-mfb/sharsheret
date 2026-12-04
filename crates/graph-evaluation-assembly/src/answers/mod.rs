@@ -444,7 +444,7 @@ fn strip_module(module: &str) -> String {
 /// Resolves any cited route written by its graph / `map.toml` identifier
 /// (such as `route:8151` when the workbook handle is `route:route:8151`) to
 /// its canonical workbook handle; other citations stay as written.
-fn normalize_citations(workbook: &Workbook, cite: Vec<String>) -> Vec<String> {
+pub(crate) fn normalize_citations(workbook: &Workbook, cite: Vec<String>) -> Vec<String> {
     cite.into_iter()
         .map(|text| {
             if workbook.refs.contains_key(&text) {

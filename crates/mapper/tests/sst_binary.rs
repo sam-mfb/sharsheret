@@ -476,3 +476,168 @@ fn eval_reads_reason_from_stdin_and_refuses_local_paths_and_expanded_path() {
     let out = String::from_utf8_lossy(&wb_refused.stdout);
     assert!(out.contains("local path"), "{out}");
 }
+
+#[test]
+fn reuse_answers_preserves_assembled_map_hop_roles_with_double_digit_relationship_ids() {
+    use graph_evaluator_manual::answers::{Answers, PieceAnswers, RelationshipAnswer};
+    use graph_evaluator_manual::checking;
+    use graph_evaluator_manual::reuse;
+    use graph_evaluator_manual::workbook::{
+        ByteOffsets, ClusterPlan, PieceId, Presentation, present,
+    };
+    use project_graph::{
+        Build, BuildUnit, Endpoint, Fact, FactId, FactKind, GraphId, Hop, Item, ItemId, ItemKind,
+        Module, ModuleId, ProjectGraph, Route, RouteEnd, RouteId, Support, UnitId, Visibility,
+    };
+    use project_map::UseRole;
+    use std::collections::BTreeMap;
+
+    let graph = ProjectGraph {
+        id: GraphId("order-test@1".into()),
+        build: Build {
+            project: "sample".into(),
+            source_revision: "abc".into(),
+            target: "bin".into(),
+            configuration: "default".into(),
+        },
+        modules: BTreeMap::from([
+            (
+                ModuleId("app".into()),
+                Module {
+                    name: "app".into(),
+                    root: "crates/app".into(),
+                },
+            ),
+            (
+                ModuleId("disk".into()),
+                Module {
+                    name: "disk".into(),
+                    root: "crates/disk".into(),
+                },
+            ),
+        ]),
+        units: BTreeMap::from([
+            (
+                UnitId("app/lib".into()),
+                BuildUnit {
+                    module: ModuleId("app".into()),
+                    target: "lib".into(),
+                    settings: BTreeMap::new(),
+                },
+            ),
+            (
+                UnitId("disk/lib".into()),
+                BuildUnit {
+                    module: ModuleId("disk".into()),
+                    target: "lib".into(),
+                    settings: BTreeMap::new(),
+                },
+            ),
+        ]),
+        items: BTreeMap::from([
+            (
+                ItemId("app::main".into()),
+                Item {
+                    module: ModuleId("app".into()),
+                    name: "main".into(),
+                    kind: ItemKind::Function,
+                    visibility: Visibility::Exported,
+                    signature: None,
+                    declaration: None,
+                },
+            ),
+            (
+                ItemId("disk::DiskStore".into()),
+                Item {
+                    module: ModuleId("disk".into()),
+                    name: "DiskStore".into(),
+                    kind: ItemKind::Type,
+                    visibility: Visibility::Exported,
+                    signature: None,
+                    declaration: None,
+                },
+            ),
+        ]),
+        facts: BTreeMap::from([(
+            FactId("f-construct".into()),
+            Fact {
+                unit: UnitId("app/lib".into()),
+                subject: Endpoint::Item(ItemId("app::main".into())),
+                kind: FactKind::Construct,
+                object: Endpoint::Item(ItemId("disk::DiskStore".into())),
+                site: None,
+            },
+        )]),
+        routes: BTreeMap::from([(
+            RouteId("r-wire".into()),
+            Route {
+                use_sites: vec![],
+                origin: Endpoint::Item(ItemId("disk::DiskStore".into())),
+                hops: vec![Hop {
+                    to: Endpoint::Item(ItemId("app::main".into())),
+                    facts: vec![FactId("f-construct".into())],
+                    support: Support::Established,
+                }],
+                end: RouteEnd::ReachedUse,
+            },
+        )]),
+        gaps: Vec::new(),
+    };
+    let wb = present(
+        &graph,
+        &Presentation {
+            page_size: 20,
+            source: &ByteOffsets,
+            command: Some("sst eval"),
+            clusters: &ClusterPlan::proposed(),
+        },
+    );
+
+    // 12 relationships in `routes/app+disk`: `#10` (wires) precedes `#7`
+    // (full-injection) in `BTreeMap` order and both cite `fact:f-construct`.
+    let mut old_answers = Answers::new();
+    let mut rels = BTreeMap::new();
+    for n in 1..=12 {
+        let (kind, cite) = match n {
+            10 => (
+                "wires",
+                vec!["route:r-wire".into(), "fact:f-construct".into()],
+            ),
+            7 => (
+                "full-injection",
+                vec!["route:r-wire".into(), "fact:f-construct".into()],
+            ),
+            _ => ("direct-use", vec!["route:r-wire".into()]),
+        };
+        rels.insert(
+            format!("routes/app+disk#{n}"),
+            RelationshipAnswer {
+                kind: kind.into(),
+                reason: format!("Relationship {n}."),
+                cite,
+            },
+        );
+    }
+    old_answers.insert(
+        PieceId("routes/app+disk".into()),
+        PieceAnswers {
+            relationships: rels,
+            ..Default::default()
+        },
+    );
+
+    let orig_eval = checking::assemble(&wb, &old_answers).unwrap().evaluation;
+    let orig_map = map_builder::build_map(&graph, &orig_eval).unwrap().map;
+
+    let carried = reuse::carry_over(&wb, &wb, &old_answers, &[]);
+    assert!(carried.dropped.is_empty(), "{:?}", carried.dropped);
+    let reused_eval = checking::assemble(&wb, &carried.answers)
+        .unwrap()
+        .evaluation;
+    let reused_map = map_builder::build_map(&graph, &reused_eval).unwrap().map;
+
+    // The assembled map is identical, and the hop keeps `UseRole::Wires`.
+    assert_eq!(reused_map, orig_map);
+    let route = &reused_map.routes[&project_map::RouteId("r-wire".into())];
+    assert_eq!(route.hops[0].role, Some(UseRole::Wires));
+}

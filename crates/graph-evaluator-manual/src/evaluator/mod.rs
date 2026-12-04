@@ -188,7 +188,7 @@ impl GraphEvaluator for ManualEvaluator {
                 .save_workbook(&workbook, &instructions)
                 .map_err(store_failed)?;
             let local_paths = commands::effective_local_paths(&location, &extra_local_paths);
-            let carried = reuse::carry_over(&workbook, &old_answers, &local_paths);
+            let carried = reuse::carry_over(&old_workbook, &workbook, &old_answers, &local_paths);
             for (piece, piece_answers) in &carried.answers {
                 self.store
                     .save_answers(piece, piece_answers)

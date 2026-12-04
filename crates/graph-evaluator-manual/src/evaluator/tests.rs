@@ -654,3 +654,54 @@ fn reuse_drops_old_answers_that_now_fail_checks_including_local_paths() {
     assert!(!new_store.submitted().unwrap());
     assert_eq!(snapshot_dir(&old_scratch.0), old_snapshot);
 }
+
+#[test]
+fn reuse_does_not_auto_submit_when_a_surviving_handle_changes_target() {
+    let old_scratch = Scratch::new();
+    let old_agent = ScriptedAgent {
+        root: old_scratch.0.clone(),
+        lines: full_session(),
+        tasks: Rc::default(),
+    };
+    evaluator(&old_scratch.0, Box::new(old_agent))
+        .evaluate(&fixture::graph())
+        .unwrap();
+    let old_snapshot = snapshot_dir(&old_scratch.0);
+
+    // Same handles (`fact:f-write`, `route:r-write`), different external target.
+    let mut new_graph = fixture::graph();
+    new_graph.id = GraphId("fixture@2".into());
+    new_graph
+        .facts
+        .get_mut(&project_graph::FactId("f-write".into()))
+        .unwrap()
+        .object = project_graph::Endpoint::External("std::process::exit".into());
+    new_graph
+        .routes
+        .get_mut(&project_graph::RouteId("r-write".into()))
+        .unwrap()
+        .origin = project_graph::Endpoint::External("std::process::exit".into());
+
+    let new_scratch = Scratch::new();
+    let report = Capture::default();
+    let error = evaluator(&new_scratch.0, Box::new(ReturnAtOnce))
+        .with_reuse(
+            Box::new(DirStore::new(&old_scratch.0)),
+            Box::new(report.clone()),
+        )
+        .evaluate(&new_graph)
+        .unwrap_err();
+    assert!(
+        error.message.contains("were not submitted"),
+        "{}",
+        error.message
+    );
+    let report_text = report.text();
+    assert!(report_text.contains("6 copied, 1 dropped"), "{report_text}");
+    assert!(
+        report_text
+            .contains("Dropped route:r-write as set aside: route:r-write changed in the new graph"),
+        "{report_text}"
+    );
+    assert_eq!(snapshot_dir(&old_scratch.0), old_snapshot);
+}

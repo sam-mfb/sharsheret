@@ -1,11 +1,14 @@
 //! Carrying still-valid answers from an older workbook into a fresh workbook.
 //!
-//! Pure logic with no file-system access: [`carry_over`] replays every old
-//! answer against the new workbook using the normal answer checks (including
-//! citation resolution and the local-path rule), keeps those that pass, and
-//! reports every dropped answer with the reasons it failed.
+//! Pure logic with no file-system access: [`carry_over`] checks every old
+//! answer against both workbooks so that:
+//! - every cited handle (route, fact, item) still resolves AND still refers to
+//!   the same evidence (modulo source line/byte shifts),
+//! - every answer passes the normal checks (including the local-path rule), and
+//! - copied relationships keep their original identifiers so evaluation order
+//!   (and first-citer hop roles) is unchanged.
 
-use crate::answers::{self, Answers, Edit, ModuleAnswer, Refused};
+use crate::answers::{self, Answers, Edit, ModuleAnswer, Refused, RelationshipAnswer};
 use crate::checking::{self, Progress, Subject};
 use crate::workbook::{PieceId, PieceSubject, RefInfo, Workbook};
 
@@ -29,10 +32,12 @@ pub struct CarriedOver {
     pub dropped: Vec<DroppedAnswer>,
 }
 
-/// Copies each answer from `old_answers` whose citations still resolve in
-/// `new_workbook` and that passes the normal checks (including `local_paths`),
-/// leaving anything stale or invalid out and recording why each was dropped.
+/// Copies each answer from `old_answers` whose citations still resolve to the
+/// same evidence in `new_workbook` as in `old_workbook` and that passes the
+/// normal checks (including `local_paths`), leaving anything stale, changed,
+/// or invalid out and recording why each was dropped.
 pub fn carry_over(
+    old_workbook: &Workbook,
     new_workbook: &Workbook,
     old_answers: &Answers,
     local_paths: &[String],
@@ -84,6 +89,17 @@ pub fn carry_over(
                 });
                 continue;
             }
+            if let ModuleAnswer::Judged { cite, .. } = answer {
+                let normalized = answers::normalize_citations(new_workbook, cite.clone());
+                let changed = changed_citations(old_workbook, new_workbook, &normalized);
+                if !changed.is_empty() {
+                    dropped.push(DroppedAnswer {
+                        subject: Subject::Module(module.clone()),
+                        reasons: changed,
+                    });
+                    continue;
+                }
+            }
             let edit = match answer {
                 ModuleAnswer::Judged {
                     concern,
@@ -117,24 +133,51 @@ pub fn carry_over(
         }
     }
 
-    // 3. Relationships.
+    // 3. Relationships, preserving original relationship IDs so `BTreeMap`
+    // iteration order (and first-citer hop roles) is unchanged even with 10+
+    // relationships in a piece.
     for (piece_id, piece) in old_answers {
         for (id, relationship) in &piece.relationships {
-            let edit = Edit::Relate {
-                piece: piece_id.clone(),
-                kind: relationship.kind.clone(),
-                reason: relationship.reason.clone(),
-                cite: relationship.cite.clone(),
-            };
-            match answers::record_with_local_paths(new_workbook, &kept, edit, local_paths) {
-                Ok(recorded) => {
-                    kept = recorded.answers;
-                    copied += 1;
-                }
-                Err(refused) => dropped.push(DroppedAnswer {
-                    subject: Subject::Relationship(id.clone()),
-                    reasons: refused_reasons(refused),
-                }),
+            let subject = Subject::Relationship(id.clone());
+            if !matches!(
+                new_workbook.piece(piece_id).map(|p| &p.subject),
+                Some(PieceSubject::Routes { .. })
+            ) {
+                dropped.push(DroppedAnswer {
+                    subject,
+                    reasons: vec![format!("{} is not a routes piece", piece_id.0)],
+                });
+                continue;
+            }
+            let normalized_cite =
+                answers::normalize_citations(new_workbook, relationship.cite.clone());
+            let mut reasons = changed_citations(old_workbook, new_workbook, &normalized_cite);
+            let mut candidate = kept.clone();
+            candidate
+                .entry(piece_id.clone())
+                .or_default()
+                .relationships
+                .insert(
+                    id.clone(),
+                    RelationshipAnswer {
+                        kind: relationship.kind.clone(),
+                        reason: relationship.reason.clone(),
+                        cite: normalized_cite,
+                    },
+                );
+            let review = checking::review_with_local_paths(new_workbook, &candidate, local_paths);
+            reasons.extend(
+                review
+                    .problems
+                    .into_iter()
+                    .filter(|finding| finding.subject == subject)
+                    .map(|finding| finding.message),
+            );
+            if reasons.is_empty() {
+                kept = candidate;
+                copied += 1;
+            } else {
+                dropped.push(DroppedAnswer { subject, reasons });
             }
         }
     }
@@ -159,6 +202,13 @@ pub fn carry_over(
                         "{route} belongs in {}, not {}",
                         owner.id.0, piece_id.0
                     )],
+                });
+                continue;
+            }
+            if !same_evidence(old_workbook, new_workbook, &canonical) {
+                dropped.push(DroppedAnswer {
+                    subject: Subject::SetAside(route.clone()),
+                    reasons: vec![format!("{canonical} changed in the new graph")],
                 });
                 continue;
             }
@@ -194,8 +244,9 @@ pub fn all_done(workbook: &Workbook, answers: &Answers) -> bool {
 }
 
 /// Whether `new` asks the same questions as `old`: same modules, fixed cluster
-/// list, dependency uses, pieces and routes, and structural handle metadata,
-/// ignoring the graph/commit identifier and source line-number shifts.
+/// list, dependency uses, pieces and routes, and identical reference evidence
+/// (endpoints, signatures, support, route ends, and files, ignoring the
+/// graph/commit identifier and source line/byte-offset shifts).
 pub fn same_questions(old: &Workbook, new: &Workbook) -> bool {
     old.modules == new.modules
         && old.fixed_clusters == new.fixed_clusters
@@ -205,7 +256,7 @@ pub fn same_questions(old: &Workbook, new: &Workbook) -> bool {
         && old.refs.iter().all(|(handle, old_info)| {
             new.refs
                 .get(handle)
-                .is_some_and(|new_info| same_ref_structure(old_info, new_info))
+                .is_some_and(|new_info| same_ref_evidence(old_info, new_info))
         })
 }
 
@@ -216,12 +267,144 @@ fn piece_subjects(workbook: &Workbook) -> impl Iterator<Item = (&PieceId, &Piece
         .map(|piece| (&piece.id, &piece.subject))
 }
 
-fn same_ref_structure(a: &RefInfo, b: &RefInfo) -> bool {
+/// Returns a drop reason for each cited handle that still exists in
+/// `new_workbook` but no longer identifies the same evidence as in
+/// `old_workbook`. Handles missing from `new_workbook` are reported by the
+/// normal citation checks.
+fn changed_citations(old: &Workbook, new: &Workbook, cite: &[String]) -> Vec<String> {
+    let mut reasons = Vec::new();
+    for handle in cite {
+        if !new.refs.contains_key(handle) {
+            continue;
+        }
+        if !same_evidence(old, new, handle) {
+            reasons.push(format!("{handle} changed in the new graph"));
+        }
+    }
+    reasons
+}
+
+/// Whether `handle` resolves in both workbooks to the same evidence (modulo
+/// source line/byte shifts). For routes, every fact handle named in the route's
+/// full detail must also match.
+fn same_evidence(old: &Workbook, new: &Workbook, handle: &str) -> bool {
+    let (Some(old_info), Some(new_info)) = (old.refs.get(handle), new.refs.get(handle)) else {
+        return false;
+    };
+    if !same_ref_evidence(old_info, new_info) {
+        return false;
+    }
+    if handle.starts_with("route:") {
+        for fact in route_fact_handles(&old_info.detail) {
+            let (Some(old_fact), Some(new_fact)) = (old.refs.get(fact), new.refs.get(fact)) else {
+                return false;
+            };
+            if !same_ref_evidence(old_fact, new_fact) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+fn same_ref_evidence(a: &RefInfo, b: &RefInfo) -> bool {
     a.modules == b.modules
         && a.fact_kinds == b.fact_kinds
         && a.self_constructed == b.self_constructed
         && a.step_facts == b.step_facts
         && a.receiver_only_steps == b.receiver_only_steps
+        && normalize_detail(&a.detail) == normalize_detail(&b.detail)
+}
+
+/// Extracts every `fact:<id>` handle referenced in a full route detail.
+fn route_fact_handles(detail: &str) -> Vec<&str> {
+    let mut handles = Vec::new();
+    for line in detail.lines() {
+        if let Some(pos) = find_route_fact_start(line)
+            && let Some((handle, _)) = line[pos..].split_once(" (")
+        {
+            handles.push(handle);
+        }
+    }
+    handles
+}
+
+/// Normalizes source line numbers and byte-offset ranges out of a rendered
+/// `RefInfo.detail` while keeping file paths, item signatures, endpoints,
+/// support conditions, and route ends intact.
+fn normalize_detail(detail: &str) -> String {
+    detail
+        .lines()
+        .map(normalize_detail_line)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn normalize_detail_line(line: &str) -> String {
+    if let Some(span) = line.strip_prefix("  declared at ") {
+        return format!("  declared at {}", normalize_span(span));
+    }
+    if let Some(span) = line.strip_prefix("  at ") {
+        return format!("  at {}", normalize_span(span));
+    }
+    if let Some(without_close) = line.strip_suffix(')')
+        && let Some(fact_pos) = find_route_fact_start(without_close)
+        && let Some(open_rel) = without_close[fact_pos..].find(" (")
+    {
+        let brief_start = fact_pos + open_rel + 2;
+        let brief = &without_close[brief_start..];
+        if let Some((kind_part, span)) = brief.rsplit_once(" at ") {
+            return format!(
+                "{}{} at {})",
+                &without_close[..brief_start],
+                kind_part,
+                normalize_span(span)
+            );
+        }
+    }
+    line.to_string()
+}
+
+fn find_route_fact_start(line: &str) -> Option<usize> {
+    if line.starts_with("    fact:") {
+        Some(4)
+    } else {
+        line.find(" fact:").map(|idx| idx + 1)
+    }
+}
+
+/// Strips a trailing `:line`, `:first-last`, or ` bytes start..end` from a
+/// rendered span, keeping the file path.
+fn normalize_span(span: &str) -> &str {
+    if let Some((file, range)) = span.rsplit_once(" bytes ")
+        && is_byte_range(range)
+    {
+        return file;
+    }
+    if let Some((file, lines)) = span.rsplit_once(':')
+        && is_line_spec(lines)
+    {
+        return file;
+    }
+    span
+}
+
+fn is_byte_range(text: &str) -> bool {
+    let Some((start, end)) = text.split_once("..") else {
+        return false;
+    };
+    is_digits(start) && is_digits(end)
+}
+
+fn is_line_spec(text: &str) -> bool {
+    match text.split_once('-') {
+        Some((first, last)) => is_digits(first) && is_digits(last),
+        None => is_digits(text),
+    }
+}
+
+fn is_digits(text: &str) -> bool {
+    !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit())
 }
 
 fn refused_reasons(refused: Refused) -> Vec<String> {

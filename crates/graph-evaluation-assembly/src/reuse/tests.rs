@@ -133,7 +133,7 @@ fn same_graph_at_another_commit_reuses_every_answer_and_matches_questions() {
     let new_wb = present_graph(&new_graph, &ClusterPlan::proposed());
     let old_answers = full_answers();
 
-    let carried = carry_over(&new_wb, &old_answers, &[]);
+    let carried = carry_over(&old_wb, &new_wb, &old_answers, &[]);
     assert_eq!(carried.copied, 7);
     assert!(carried.dropped.is_empty(), "{:?}", carried.dropped);
     assert!(same_questions(&old_wb, &new_wb));
@@ -154,7 +154,7 @@ fn changed_graph_drops_stale_answers_and_keeps_valid_ones() {
     let new_wb = present_graph(&new_graph, &ClusterPlan::proposed());
     let old_answers = full_answers();
 
-    let carried = carry_over(&new_wb, &old_answers, &[]);
+    let carried = carry_over(&old_wb, &new_wb, &old_answers, &[]);
     assert!(!same_questions(&old_wb, &new_wb));
     // Kept: clusters, disk, store, routes/disk+store#1 (4 answers).
     // Dropped: app (cites r-wire), routes/app+disk#1 (piece removed & cites r-wire),
@@ -238,7 +238,7 @@ fn added_module_or_route_makes_same_questions_false_while_copying_existing_answe
 
     let old_wb = present_graph(&old_graph, &ClusterPlan::proposed());
     let new_wb = present_graph(&new_graph, &ClusterPlan::proposed());
-    let carried = carry_over(&new_wb, &full_answers(), &[]);
+    let carried = carry_over(&old_wb, &new_wb, &full_answers(), &[]);
     assert_eq!(carried.copied, 7);
     assert!(carried.dropped.is_empty());
     assert!(!same_questions(&old_wb, &new_wb));
@@ -248,6 +248,7 @@ fn added_module_or_route_makes_same_questions_false_while_copying_existing_answe
 #[test]
 fn old_answers_failing_checks_including_local_paths_are_dropped_with_reasons() {
     let graph = testing::graph();
+    let old_wb = present_graph(&graph, &ClusterPlan::proposed());
     let new_wb = present_graph(&graph, &ClusterPlan::proposed());
     let mut old_answers = full_answers();
 
@@ -280,7 +281,7 @@ fn old_answers_failing_checks_including_local_paths_are_dropped_with_reasons() {
         );
 
     let local_paths = vec!["/srv/old-workbook".to_string()];
-    let carried = carry_over(&new_wb, &old_answers, &local_paths);
+    let carried = carry_over(&old_wb, &new_wb, &old_answers, &local_paths);
     assert_eq!(carried.copied, 4);
     assert_eq!(carried.dropped.len(), 3, "{:?}", carried.dropped);
     assert!(carried.dropped.iter().any(|d| {
@@ -302,4 +303,173 @@ fn old_answers_failing_checks_including_local_paths_are_dropped_with_reasons() {
             .problems
             .is_empty()
     );
+}
+
+#[test]
+fn surviving_handle_whose_evidence_changed_is_dropped_and_not_same_questions() {
+    let old_graph = testing::graph();
+    let mut new_graph = testing::graph();
+    new_graph.id = GraphId("fixture@2".into());
+
+    // Reassign surviving `fact:f-write` and `route:r-write` from `std::fs::write`
+    // to `std::process::exit`, keeping the same handle IDs and call kind.
+    new_graph
+        .facts
+        .get_mut(&FactId("f-write".into()))
+        .unwrap()
+        .object = Endpoint::External("std::process::exit".into());
+    new_graph
+        .routes
+        .get_mut(&RouteId("r-write".into()))
+        .unwrap()
+        .origin = Endpoint::External("std::process::exit".into());
+
+    let old_wb = present_graph(&old_graph, &ClusterPlan::proposed());
+    let new_wb = present_graph(&new_graph, &ClusterPlan::proposed());
+    assert!(!same_questions(&old_wb, &new_wb));
+
+    let mut old_answers = full_answers();
+    old_answers
+        .get_mut(&PieceId("routes/app".into()))
+        .unwrap()
+        .relationships
+        .insert(
+            "routes/app#1".into(),
+            RelationshipAnswer {
+                kind: "incidental".into(),
+                reason: "Writes a file.".into(),
+                cite: vec!["route:r-write".into(), "fact:f-write".into()],
+            },
+        );
+    old_answers
+        .get_mut(&PieceId::module("app"))
+        .unwrap()
+        .modules
+        .insert(
+            "app".into(),
+            ModuleAnswer::Judged {
+                concern: "Composes the program.".into(),
+                kind: "composition".into(),
+                cluster: "Program".into(),
+                reason: "Calls write.".into(),
+                cite: vec!["fact:f-write".into()],
+            },
+        );
+
+    let carried = carry_over(&old_wb, &new_wb, &old_answers, &[]);
+    assert!(carried.dropped.iter().any(|d| {
+        d.subject == Subject::SetAside("route:r-write".into())
+            && d.reasons
+                .iter()
+                .any(|r| r.contains("changed in the new graph"))
+    }));
+    assert!(carried.dropped.iter().any(|d| {
+        d.subject == Subject::Relationship("routes/app#1".into())
+            && d.reasons
+                .iter()
+                .any(|r| r.contains("changed in the new graph"))
+    }));
+    assert!(carried.dropped.iter().any(|d| {
+        d.subject == Subject::Module("app".into())
+            && d.reasons.iter().any(|r| r.contains("fact:f-write changed"))
+    }));
+
+    // Item signature, hop support, and route end changes also invalidate `same_questions`.
+    let mut sig_graph = testing::graph();
+    sig_graph
+        .items
+        .get_mut(&ItemId("app::main".into()))
+        .unwrap()
+        .signature = Some("fn main(args: Vec<String>)".into());
+    assert!(!same_questions(
+        &old_wb,
+        &present_graph(&sig_graph, &ClusterPlan::proposed())
+    ));
+
+    let mut support_graph = testing::graph();
+    support_graph
+        .routes
+        .get_mut(&RouteId("r-wire".into()))
+        .unwrap()
+        .hops[0]
+        .support = Support::Possible {
+        condition: Some("feature".into()),
+    };
+    assert!(!same_questions(
+        &old_wb,
+        &present_graph(&support_graph, &ClusterPlan::proposed())
+    ));
+
+    let mut end_graph = testing::graph();
+    end_graph
+        .routes
+        .get_mut(&RouteId("r-wire".into()))
+        .unwrap()
+        .end = RouteEnd::Stopped {
+        at: vec![FactId("f-construct".into())],
+        reason: "dynamic dispatch".into(),
+    };
+    assert!(!same_questions(
+        &old_wb,
+        &present_graph(&end_graph, &ClusterPlan::proposed())
+    ));
+}
+
+#[test]
+fn reusing_double_digit_relationships_preserves_ids_and_evaluation_order() {
+    let graph = testing::graph();
+    let old_wb = present_graph(&graph, &ClusterPlan::proposed());
+    let new_wb = present_graph(&graph, &ClusterPlan::proposed());
+    let mut old_answers = full_answers();
+    let rels = &mut old_answers
+        .get_mut(&PieceId("routes/app+disk".into()))
+        .unwrap()
+        .relationships;
+    rels.clear();
+    // 12 relationships where `#10` (wires) sorts before `#7` (full-injection) in
+    // `BTreeMap` key order, both citing `fact:f-construct`.
+    for n in 1..=12 {
+        let (kind, cite) = match n {
+            10 => (
+                "wires",
+                vec!["route:r-wire".into(), "fact:f-construct".into()],
+            ),
+            7 => (
+                "full-injection",
+                vec!["route:r-wire".into(), "fact:f-construct".into()],
+            ),
+            _ => ("direct-use", vec!["route:r-wire".into()]),
+        };
+        rels.insert(
+            format!("routes/app+disk#{n}"),
+            RelationshipAnswer {
+                kind: kind.into(),
+                reason: format!("Relationship {n}."),
+                cite,
+            },
+        );
+    }
+
+    let original_eval = checking::assemble(&old_wb, &old_answers)
+        .unwrap()
+        .evaluation;
+    let carried = carry_over(&old_wb, &new_wb, &old_answers, &[]);
+    assert!(carried.dropped.is_empty(), "{:?}", carried.dropped);
+    assert_eq!(carried.copied, 18);
+
+    // Exact IDs (and therefore BTreeMap order) are preserved.
+    let old_keys: Vec<_> = old_answers[&PieceId("routes/app+disk".into())]
+        .relationships
+        .keys()
+        .collect();
+    let new_keys: Vec<_> = carried.answers[&PieceId("routes/app+disk".into())]
+        .relationships
+        .keys()
+        .collect();
+    assert_eq!(new_keys, old_keys);
+
+    let reused_eval = checking::assemble(&new_wb, &carried.answers)
+        .unwrap()
+        .evaluation;
+    assert_eq!(reused_eval, original_eval);
 }
