@@ -14,7 +14,7 @@
 use crate::checking::{self, Finding};
 use crate::commands;
 use crate::reuse;
-use crate::store::{StoreError, WorkbookReader, WorkbookStore};
+use crate::store::{self, StoreError, WorkbookReader, WorkbookStore};
 use crate::workbook::{self, ClusterPlan, Presentation, SourceLines};
 use graph_evaluator::{EvaluationError, GraphEvaluation, GraphEvaluator};
 use project_graph::ProjectGraph;
@@ -134,6 +134,14 @@ impl GraphEvaluator for ManualEvaluator {
         };
         let workbook = workbook::present(graph, &presentation);
         let location = self.store.location();
+        if let Some(reuse) = &self.reuse {
+            let old_location = reuse.source.location();
+            if store::directories_overlap(Path::new(&location), Path::new(&old_location)) {
+                return Err(failed(format!(
+                    "--reuse-answers ({old_location}) and --workbook ({location}) must not overlap"
+                )));
+            }
+        }
         let existing = self.store.load_workbook().map_err(store_failed)?;
         let mut extra_local_paths = self.settings.local_paths.clone();
         if let Some(reuse) = &self.reuse {
@@ -168,11 +176,6 @@ impl GraphEvaluator for ManualEvaluator {
             }
         } else if let Some(reuse) = &self.reuse {
             let old_location = reuse.source.location();
-            if same_location(&location, &old_location) {
-                return Err(failed(format!(
-                    "--reuse-answers must point to a different directory than --workbook ({location})"
-                )));
-            }
             let old_workbook = reuse
                 .source
                 .load_workbook()
@@ -255,16 +258,6 @@ fn write_report(report: &RefCell<Box<dyn Write>>, text: &str) -> Result<(), Eval
     writeln!(out, "{text}")
         .and_then(|()| out.flush())
         .map_err(|error| failed(format!("could not write the reuse report: {error}")))
-}
-
-fn same_location(a: &str, b: &str) -> bool {
-    if Path::new(a) == Path::new(b) {
-        return true;
-    }
-    matches!(
-        (std::fs::canonicalize(a), std::fs::canonicalize(b)),
-        (Ok(ca), Ok(cb)) if ca == cb
-    )
 }
 
 /// A workbook's layer plan, for people to read.

@@ -14,7 +14,7 @@ use crate::answers::{Answers, PieceAnswers};
 use crate::workbook::{PieceId, Workbook};
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 /// Read-only view of a workbook store, used when reusing answers from an older
 /// workbook so the older workbook is never modified.
@@ -194,6 +194,69 @@ fn write(path: &Path, text: &str) -> Result<(), StoreError> {
     let temporary = path.with_extension("partial");
     fs::write(&temporary, text).map_err(|e| error("write", &temporary, e))?;
     fs::rename(&temporary, path).map_err(|e| error("write", path, e))
+}
+
+/// Whether two directory paths overlap (are the same directory or one lies
+/// inside the other), resolving symlinks through the deepest existing ancestor
+/// so non-existent destination paths under symlinked parents are caught too.
+pub fn directories_overlap(a: &Path, b: &Path) -> bool {
+    let ra = resolve_for_overlap(a);
+    let rb = resolve_for_overlap(b);
+    ra.starts_with(&rb) || rb.starts_with(&ra)
+}
+
+fn resolve_for_overlap(path: &Path) -> PathBuf {
+    let absolute = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        match std::env::current_dir() {
+            Ok(cwd) => cwd.join(path),
+            Err(_) => path.to_path_buf(),
+        }
+    };
+    let mut tail = Vec::new();
+    let mut cur = absolute.as_path();
+    let base = loop {
+        if let Ok(canonical) = fs::canonicalize(cur) {
+            break canonical;
+        }
+        let Some(parent) = cur.parent() else {
+            return normalize_lexical(&absolute);
+        };
+        if let Some(last) = cur.components().next_back() {
+            tail.push(last.as_os_str().to_os_string());
+        }
+        if parent == cur {
+            return normalize_lexical(&absolute);
+        }
+        cur = parent;
+    };
+    let mut resolved = base;
+    for part in tail.into_iter().rev() {
+        if part == "." {
+            continue;
+        }
+        if part == ".." {
+            resolved.pop();
+        } else {
+            resolved.push(part);
+        }
+    }
+    resolved
+}
+
+fn normalize_lexical(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
 }
 
 #[cfg(test)]

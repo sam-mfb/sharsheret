@@ -12,7 +12,7 @@ use graph_evaluator_manual::evaluator::{AgentRunner, ManualEvaluator, ReturnAtOn
 use graph_evaluator_manual::runners::{
     ClaudeCode, SystemPause, SystemProcesses, WaitForSubmission, suggested_claude_args,
 };
-use graph_evaluator_manual::store::{DirStore, WorkbookReader};
+use graph_evaluator_manual::store::{DirStore, WorkbookReader, directories_overlap};
 use project_graph::{BuildSelection, ProjectGrapher};
 use project_graph_rust::{
     PINNED_TOOLCHAIN, RustGrapher, RustGrapherSettings, ToolchainCargo, build_driver,
@@ -231,9 +231,10 @@ impl Implementations for Installed {
                 reuse_answers,
             } => {
                 if let Some(old_workbook) = reuse_answers {
-                    if same_directory(workbook, old_workbook) {
+                    if directories_overlap(workbook, old_workbook) {
                         return Err(Unavailable(format!(
-                            "--reuse-answers must point to a different directory than --workbook ({})",
+                            "--reuse-answers ({}) and --workbook ({}) must not overlap",
+                            old_workbook.display(),
                             workbook.display()
                         )));
                     }
@@ -318,13 +319,3 @@ impl Implementations for Installed {
 
 #[cfg(test)]
 mod tests;
-
-fn same_directory(a: &Path, b: &Path) -> bool {
-    if a == b {
-        return true;
-    }
-    matches!(
-        (std::fs::canonicalize(a), std::fs::canonicalize(b)),
-        (Ok(ca), Ok(cb)) if ca == cb
-    )
-}

@@ -373,18 +373,22 @@ fn find_route_fact_start(line: &str) -> Option<usize> {
     }
 }
 
-/// Strips a trailing `:line`, `:first-last`, or ` bytes start..end` from a
-/// rendered span, keeping the file path.
-fn normalize_span(span: &str) -> &str {
+/// Strips a trailing `:line`, `:line:col`, `:first-last`, or ` bytes start..end`
+/// from a rendered span, keeping the file path.
+fn normalize_span(mut span: &str) -> &str {
     if let Some((file, range)) = span.rsplit_once(" bytes ")
         && is_byte_range(range)
     {
         return file;
     }
-    if let Some((file, lines)) = span.rsplit_once(':')
-        && is_line_spec(lines)
-    {
-        return file;
+    for _ in 0..2 {
+        if let Some((prefix, suffix)) = span.rsplit_once(':')
+            && is_line_spec(suffix)
+        {
+            span = prefix;
+        } else {
+            break;
+        }
     }
     span
 }

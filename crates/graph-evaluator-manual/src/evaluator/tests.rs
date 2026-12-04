@@ -705,3 +705,58 @@ fn reuse_does_not_auto_submit_when_a_surviving_handle_changes_target() {
     );
     assert_eq!(snapshot_dir(&old_scratch.0), old_snapshot);
 }
+
+#[test]
+fn reuse_rejects_overlapping_destination_and_keeps_source_workbook_unchanged() {
+    let container = Scratch::new();
+    let old_dir = container.0.join("old-wb");
+    let old_agent = ScriptedAgent {
+        root: old_dir.clone(),
+        lines: full_session(),
+        tasks: Rc::default(),
+    };
+    evaluator(&old_dir, Box::new(old_agent))
+        .evaluate(&fixture::graph())
+        .unwrap();
+    let old_snapshot = snapshot_dir(&old_dir);
+    let old_answers_before = DirStore::new(&old_dir).load_answers().unwrap();
+
+    let mut new_graph = fixture::graph();
+    new_graph.id = GraphId("fixture@2".into());
+
+    let mut overlapping_destinations = vec![
+        old_dir.clone(),
+        old_dir.join("answers"),
+        old_dir.join("nested/sub"),
+        container.0.clone(),
+    ];
+    #[cfg(unix)]
+    {
+        let link = container.0.join("link-to-old");
+        std::os::unix::fs::symlink(&old_dir, &link).unwrap();
+        overlapping_destinations.push(link.join("answers"));
+        overlapping_destinations.push(link.join("missing/../answers"));
+    }
+
+    for dest in overlapping_destinations {
+        let error = evaluator(&dest, Box::new(Failing))
+            .with_reuse(
+                Box::new(DirStore::new(&old_dir)),
+                Box::new(Capture::default()),
+            )
+            .evaluate(&new_graph)
+            .unwrap_err();
+        assert!(
+            error.message.contains("must not overlap"),
+            "dest {}: {}",
+            dest.display(),
+            error.message
+        );
+        // The read-only source workbook stays byte-for-byte intact and readable.
+        assert_eq!(snapshot_dir(&old_dir), old_snapshot);
+        assert_eq!(
+            DirStore::new(&old_dir).load_answers().unwrap(),
+            old_answers_before
+        );
+    }
+}
