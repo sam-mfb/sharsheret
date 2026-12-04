@@ -17,6 +17,11 @@ pub const UNASSIGNED_LAYER: &str = "Unassigned";
 pub struct View {
     pub meta: Meta,
     pub layers: Vec<String>,
+    /// Distinct repositories shown on the map when any module belongs to
+    /// another repository than the map's own project (the map's own project
+    /// first if any module belongs to it, then other repositories sorted).
+    /// Empty when every module belongs to the map's own project.
+    pub repositories: Vec<String>,
     pub crates: Vec<Crate>,
     pub edges: Vec<Edge>,
     /// Contract modules keyed to the implementations drawn beneath them,
@@ -95,6 +100,9 @@ pub struct Crate {
     pub name: String,
     /// "observed", "addition", "update" or "removal".
     pub status: &'static str,
+    /// The repository this module belongs to, when outside the map's own
+    /// project. `None` means the map's own project.
+    pub repository: Option<String>,
     /// A ModuleKind slug, or "unreviewed" when the module has no judgment.
     pub kind: String,
     pub layer: String,
@@ -395,6 +403,7 @@ pub fn view(map: &ProjectMap) -> View {
             }),
         },
         layers,
+        repositories: repositories(map),
         groups: Groups {
             current: groups(&crates, &edges, Show::Current),
             planned: groups(&crates, &edges, Show::Planned),
@@ -412,6 +421,31 @@ pub fn view(map: &ProjectMap) -> View {
         gaps: map.coverage_gaps.iter().map(evidence_view).collect(),
         warnings: vec![],
     }
+}
+
+/// Distinct repositories shown on the map when any module belongs to another
+/// repository than `map.project`. Empty when every module belongs to the map's
+/// own project.
+fn repositories(map: &ProjectMap) -> Vec<String> {
+    let mut others = BTreeSet::new();
+    let mut has_own = false;
+    for module in map.modules.values() {
+        match &module.repository {
+            Some(repo) if repo != &map.project => {
+                others.insert(repo.clone());
+            }
+            Some(_) | None => has_own = true,
+        }
+    }
+    if others.is_empty() {
+        return Vec::new();
+    }
+    let mut list = Vec::new();
+    if has_own {
+        list.push(map.project.clone());
+    }
+    list.extend(others);
+    list
 }
 
 /// A module's kind slug, layer and concern as a review judges them.
@@ -525,6 +559,11 @@ fn crate_view(
     Crate {
         name: key.0.clone(),
         status: status_slug(&module.status),
+        repository: module
+            .repository
+            .as_ref()
+            .filter(|repo| *repo != &map.project)
+            .cloned(),
         program,
         kind,
         layer,

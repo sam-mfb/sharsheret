@@ -68,6 +68,7 @@ pub(crate) fn build(
             let map_module = MapModule {
                 status: Status::Observed,
                 name: module.name.clone(),
+                repository: None,
                 surface: surface(graph, id, &users),
                 description,
             };

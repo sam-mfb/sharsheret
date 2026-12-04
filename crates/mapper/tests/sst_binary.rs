@@ -641,3 +641,34 @@ fn reuse_answers_preserves_assembled_map_hop_roles_with_double_digit_relationshi
     let route = &reused_map.routes[&project_map::RouteId("r-wire".into())];
     assert_eq!(route.hops[0].role, Some(UseRole::Wires));
 }
+
+#[test]
+fn draft_check_and_render_support_format_4_module_repository() {
+    let draft_text = "format = 4\nkind = \"draft\"\nbase = \"base.toml\"\n\n[modules.kkt-pro-auth]\nname = \"kkt-pro-auth\"\nrepository = \"kkt-pro\"\nreview = { state = \"unreviewed\" }\n";
+    let dir = draft_folder("repo", draft_text);
+    let draft = dir.join("draft.toml");
+    let out = dir.join("draft.html");
+
+    let checked = sst(&["draft", "check", draft.to_str().unwrap()]);
+    assert!(checked.status.success(), "{checked:?}");
+    let stderr = String::from_utf8_lossy(&checked.stderr);
+    assert!(stderr.contains("no problems"), "{stderr}");
+    assert!(
+        stderr.contains("repository kkt-pro (1 module): kkt-pro-auth"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("repository sharsheret ("), "{stderr}");
+
+    let rendered = sst(&[
+        "draft",
+        "render",
+        draft.to_str().unwrap(),
+        "--out",
+        out.to_str().unwrap(),
+    ]);
+    assert!(rendered.status.success(), "{rendered:?}");
+    let page = std::fs::read_to_string(&out).unwrap();
+    assert!(page.contains(r#""repositories":["sharsheret","kkt-pro"]"#));
+    assert!(page.contains(r#""repository":"kkt-pro""#));
+    assert!(page.contains(r#"id="repos-menu""#));
+}

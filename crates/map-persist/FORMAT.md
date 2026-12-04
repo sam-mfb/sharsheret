@@ -1,4 +1,4 @@
-# Map and draft files, format 3
+# Map and draft files, format 4
 
 A file is TOML. It holds either a saved **map** or a **draft**. A map is a complete project map, such as one written after analysis. A draft holds proposed changes: new parts, new reviews for base parts, and base parts to remove. It is laid over a saved base map, or it stands alone as a map made only of proposals.
 
@@ -10,7 +10,7 @@ Every file starts with these two fields:
 
 | Field | Value |
 | --- | --- |
-| `format` | `3`. Loading also reads formats 1 and 2, described under [Older formats](#older-formats), and refuses any other version. Saving always writes format 3. |
+| `format` | `4`. Loading also reads formats 1, 2 and 3, described under [Older formats](#older-formats), and refuses any other version. Saving always writes format 4. |
 | `kind` | `"map"` or `"draft"`. |
 
 ## Maps
@@ -83,6 +83,7 @@ A part may be listed only once. A draft without a base must not remove anything.
 [modules.cache]
 status = "proposed-addition"
 name = "cache"
+repository = "companion-repo"
 
 [modules.cache.review]
 state = "judged"
@@ -98,7 +99,8 @@ kind = "type"
 used_by = ["map-preview", "map-web"]
 ```
 
-- `name` and `review` are required. `surface` may be left out to mean none.
+- `name` and `review` are required. `repository` and `surface` may be left out.
+- `repository` names the repository the module belongs to when it lives outside the map's own project (format 4 and later). Leave it out for the map's own project; if given, it must not be blank.
 - A surface item needs `name` and `kind`, which is `type`, `value`, `function`, `method` or `module`. `signature` and `declaration` may be left out. A `declaration` is a location.
 - A surface item's `used_by` lists the IDs of the other modules that use it, each once. Each must be a module on the map, or for a draft, on the map the draft makes with its base; the item's own module is refused. It may be left out to mean none, as a draft's items usually do. Loading sorts it. `map-builder` fills it from the graph's use facts, the same facts that draw dependency arrows.
 
@@ -175,6 +177,10 @@ Saving writes every `status`, even in a draft, and writes empty lists where the 
 ## Older formats
 
 Each version is checked against its own form. A file that uses a field or form from another version is refused.
+
+### Format 3
+
+Format 3 is format 4 without `repository` on modules. Format 4 added the field, and older sst builds refuse fields they do not know, so the version changed. Loading reads a format 3 file's modules with no `repository` (meaning the map's own project). A format 3 file with `repository` is refused.
 
 ### Format 2
 

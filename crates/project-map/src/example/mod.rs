@@ -126,6 +126,7 @@ pub fn sharsheret() -> ProjectMap {
             MapModule {
                 status: Status::Observed,
                 name: row.key.into(),
+                repository: None,
                 surface,
                 description: judged(description, row.ownership, citation, vec![]),
             },

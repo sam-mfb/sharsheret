@@ -189,6 +189,7 @@ code, .mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; 
 .badges { display: flex; flex-wrap: wrap; gap: 5px; margin: 6px 0; }
 .badge { background: var(--badge); border-radius: 10px; padding: 1px 8px; font-size: 11.5px; }
 .badge.feature { border: 1px solid var(--box-line); background: none; }
+.badge.repo-badge { border: 1px solid var(--box-line); background: var(--band); }
 .items { list-style: none; padding: 0; margin: 0; }
 .items li { padding: 4px 0; border-bottom: 1px solid var(--line); }
 .items li:last-child { border-bottom: 0; }
@@ -297,8 +298,8 @@ code, .mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; 
 .kind-toggle input { margin: 0 4px 0 0; vertical-align: middle; }
 .hidden-kind { color: var(--muted); font-style: italic; }
 /* The role filter, as the kind filter. */
-.role-toggle { cursor: pointer; }
-.role-toggle input { margin: 0 4px 0 0; vertical-align: middle; }
+.role-toggle, .repo-toggle { cursor: pointer; }
+.role-toggle input, .repo-toggle input { margin: 0 4px 0 0; vertical-align: middle; }
 /* The filters in the header: the Crates and Arrows menus, wrapping on
    narrow screens. */
 .filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; width: 100%; }
@@ -517,6 +518,13 @@ code, .mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; 
         <div class="menu-panel" id="arrows-panel" role="group" aria-label="Which arrows to show" hidden>
           <div class="menu-all"><button type="button" id="arrows-all">All</button><button type="button" id="arrows-none">None</button></div>
           <span id="role-filters" class="menu-list"></span>
+        </div>
+      </div>
+      <div class="menu" id="repos-menu" hidden>
+        <button type="button" class="menu-button" id="repos-button" aria-expanded="false" aria-controls="repos-panel">Repositories</button>
+        <div class="menu-panel" id="repos-panel" role="group" aria-label="Which repositories to show" hidden>
+          <div class="menu-all"><button type="button" id="repos-all">All</button><button type="button" id="repos-none">None</button></div>
+          <span id="repo-filters" class="menu-list"></span>
         </div>
       </div>
       <div class="show-set" id="show-set" role="radiogroup" aria-label="Which version of the map to show" hidden>

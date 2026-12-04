@@ -6,6 +6,7 @@ fn module(review: Review<ModuleDescription>) -> MapModule {
     MapModule {
         status: Status::Observed,
         name: "ignored".into(),
+        repository: None,
         surface: vec![],
         description: review,
     }
@@ -1189,6 +1190,7 @@ fn program_test_map(
                 MapModule {
                     status: status.clone(),
                     name: (*name).into(),
+                    repository: None,
                     surface: vec![],
                     description,
                 },
@@ -1327,4 +1329,36 @@ fn explicit_target_kinds_and_library_only_builds_are_distinguished() {
 
     let draft = program_test_map(None, &modules, &[]);
     assert!(program_names(&draft).is_empty());
+}
+
+#[test]
+fn repositories_are_empty_for_single_repo_maps_and_listed_when_other_repos_exist() {
+    let base = sharsheret();
+    let single = view(&base);
+    assert!(single.repositories.is_empty());
+    assert!(single.crates.iter().all(|c| c.repository.is_none()));
+
+    let mut multi = base;
+    let first = multi.modules.keys().next().unwrap().clone();
+    let second = multi.modules.keys().nth(1).unwrap().clone();
+    let third = multi.modules.keys().nth(2).unwrap().clone();
+    multi.modules.get_mut(&first).unwrap().repository = Some("kkt-pro".into());
+    multi.modules.get_mut(&second).unwrap().repository = Some("aux-tools".into());
+    // Naming the map's own project explicitly normalizes to `None`.
+    let own_project = multi.project.clone();
+    multi.modules.get_mut(&third).unwrap().repository = Some(own_project.clone());
+
+    let shown = view(&multi);
+    assert_eq!(
+        shown.repositories,
+        [own_project, "aux-tools".into(), "kkt-pro".into()]
+    );
+    let by_name: BTreeMap<&str, Option<&str>> = shown
+        .crates
+        .iter()
+        .map(|c| (c.name.as_str(), c.repository.as_deref()))
+        .collect();
+    assert_eq!(by_name[first.0.as_str()], Some("kkt-pro"));
+    assert_eq!(by_name[second.0.as_str()], Some("aux-tools"));
+    assert_eq!(by_name[third.0.as_str()], None);
 }

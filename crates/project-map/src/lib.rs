@@ -83,6 +83,9 @@ impl<D> Status<D> {
 pub struct MapModule {
     pub status: Status<ModuleDescription>,
     pub name: String,
+    /// The repository this module belongs to, when outside the map's own
+    /// project. `None` means the map's own project.
+    pub repository: Option<String>,
     pub surface: Vec<SurfaceItem>,
     pub description: Review<ModuleDescription>,
 }

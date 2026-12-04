@@ -91,6 +91,7 @@
     hiddenKinds: new Set(),
     hiddenRoles: new Set(),
     hiddenLayers: new Set(),
+    hiddenRepositories: new Set(),
     query: "",
   };
 
@@ -159,6 +160,9 @@
   const concernOf = (name) => crates.get(name) || {};
   const kindSlug = (kind) => String(kind || "").replace(/ /g, "-");
   const kindAbout = (kind) => ((concerns.kinds || []).find((k) => k.id === kind) || {}).about || "";
+  const hasRepositories = (source.repositories || []).length > 0;
+  const crateRepository = (name) => concernOf(name).repository || graph.meta.project;
+  const repoShown = (name) => !state.hiddenRepositories.has(crateRepository(name));
   // Every crate keeps its place whatever is drawn (see layout), so hiding a
   // kind leaves empty slots.
   const crateKind = (name) => concernOf(name).kind || "";
@@ -167,7 +171,7 @@
   // still opens its panel; no arrow goes to or from it.
   const crateLayer = (name) => concernOf(name).layer || "";
   const layerShown = (name) => !state.hiddenLayers.has(crateLayer(name));
-  const drawnCrate = (name) => kindShown(name) && statusShown(concernOf(name).status);
+  const drawnCrate = (name) => kindShown(name) && repoShown(name) && statusShown(concernOf(name).status);
   // A program hidden by the eye on its box is faded like a hidden layer's
   // crates, with no arrow from it.
   const programShown = (name) => !state.hiddenPrograms.has(name);
@@ -328,7 +332,9 @@
   // once any box differs from how the page starts: every crate shown, and
   // arrows used in code (not those only tests or build scripts use).
   function menuCounts() {
-    for (const [id, word] of [["crates", "Modules"], ["arrows", "Arrows"]]) {
+    const entries = [["crates", "Modules"], ["arrows", "Arrows"]];
+    if (hasRepositories) entries.push(["repos", "Repositories"]);
+    for (const [id, word] of entries) {
       const boxes = [...$(`${id}-panel`).querySelectorAll('input[type="checkbox"]')];
       const ticked = boxes.filter((b) => b.checked).length;
       // The boxes built from the state say their start in data-default;
@@ -337,6 +343,24 @@
       const changed = boxes.some((b) => b.checked !== start(b));
       $(`${id}-button`).textContent = changed ? `${word} (${ticked} of ${boxes.length}) ▾` : `${word} ▾`;
     }
+  }
+
+  function repoFilters() {
+    $("repos-menu").hidden = !hasRepositories;
+    if (!hasRepositories) return;
+    const repos = source.repositories || [];
+    $("repo-filters").replaceChildren(
+      ...repos.map((repo) => el("label", { class: "repo-toggle", title: `Show modules belonging to repository ${repo}` },
+        el("input", { type: "checkbox", "data-key": `repo:${repo}`, "data-default": "checked", ...(state.hiddenRepositories.has(repo) ? {} : { checked: "" }),
+          onchange: (ev) => {
+            const hidden = new Set(state.hiddenRepositories);
+            if (ev.target.checked) hidden.delete(repo); else hidden.add(repo);
+            state.hiddenRepositories = hidden;
+            draw();
+            renderPanel();
+            renderResults();
+          } }),
+        repo)));
   }
 
   function kindFilters() {
@@ -377,6 +401,7 @@
   function drawNow() {
     roleFilters();
     kindFilters();
+    repoFilters();
     menuCounts();
     keyLegend();
     const root = $("graph");
@@ -494,7 +519,8 @@
         transform: `translate(${p.x},${p.y})`,
         tabindex: "0",
         role: "button",
-        "aria-label": `${name}: ${concernOf(name).concern || ""}`,
+        "data-repository": crateRepository(name),
+        "aria-label": `${name}${hasRepositories ? ` (${crateRepository(name)})` : ""}: ${concernOf(name).concern || ""}`,
       });
       // An update's halo, outside the box.
       if (mark === "update") g.append(svg("rect", { class: "halo", x: -4, y: -4, width: BOX_W + 8, height: BOX_H + 8, rx: 10 }));
@@ -744,9 +770,13 @@
   }
 
   function subtitle(c) {
-    const kind = c.program ? `program · ${c.kind}` : c.kind;
+    const parts = [];
+    if (c.repository) parts.push(c.repository);
+    if (c.program) parts.push("program");
+    parts.push(c.kind);
     const mark = markOf(c.status);
-    return mark ? `${kind} · ${STATUS_TAGS[mark]}` : kind;
+    if (mark) parts.push(STATUS_TAGS[mark]);
+    return parts.join(" · ");
   }
 
   // The checkbox in a box's top corner: adds the crate to the selection,
@@ -1154,6 +1184,9 @@
         el("p",{},`Dependencies: ${dependencySummary()}.`),
         open.length?el("p",{},"Awaiting review: ",open.map(([s,k],i)=>[i?", ":"",`${k} ${REVIEW_WORDS[s].toLowerCase()}`]),"."):null,
         proposalCounts(),
+        hasRepositories ? el("ul", { class: "overview" }, (source.repositories || []).map((repo) =>
+          el("li", {}, el("strong", {}, `Repository ${repo}. `),
+            plural(graph.crates.filter((c) => statusShown(c.status) && crateRepository(c.name) === repo).length, "module")))) : null,
         el("ul",{class:"overview"},concerns.layers.map(l=>el("li",{},el("strong",{},l.title+". "),
           plural(graph.crates.filter(c=>c.layer===l.id).length,"module")))),
         section("gaps","Coverage gaps",graph.gaps.length,()=>el("ul",{class:"evidence"},graph.gaps.map(g=>
@@ -1194,7 +1227,7 @@
         :"Not used by other modules."))));
     const surfaceUsed=c.surface.filter(item=>item.used_by.length).length;
     panel.replaceChildren(...[el("h2",{},c.name),highlighted,
-      el("div",{class:"badges"},el("span",{class:"badge kind-badge kind-"+kindSlug(c.kind)},"kind: "+c.kind),el("span",{class:"badge"},layerTitle(c.layer)),statusBadge(c),reviewBadge(c.review)),
+      el("div",{class:"badges"},el("span",{class:"badge kind-badge kind-"+kindSlug(c.kind)},"kind: "+c.kind),el("span",{class:"badge"},layerTitle(c.layer)),hasRepositories?el("span",{class:"badge repo-badge"},"repo: "+crateRepository(c.name)):null,statusBadge(c),reviewBadge(c.review)),
       c.concern?el("p",{},c.concern):null, section("surface","Surface",c.surface.length,surface,null,false,`${surfaceUsed} used by other modules`),
       section("review",c.status==="addition"?"Proposed review":"Review",1,()=>reviewBody(codeReview(c))),
       c.status==="update"?section("update","Proposed update",1,()=>updateBody(c),null,true):null,
@@ -1248,7 +1281,7 @@
     const result = { crates: new Set(), items: [] };
     if (!q) return result;
     for (const c of graph.crates) {
-      const texts=[c.name,c.concern,c.review.reason||"",...c.surface.map(i=>i.name)];
+      const texts=[c.name,c.concern,c.review.reason||"",crateRepository(c.name),...c.surface.map(i=>i.name)];
       if (texts.some(t=>t.toLowerCase().includes(q))) result.crates.add(c.name);
     }
     return result;
@@ -1258,7 +1291,7 @@
     const box = $("results");
     if (!state.query) { box.hidden = true; box.replaceChildren(); return; }
     const hits = searchHits();
-    const rows=[...hits.crates].map(n=>el("button",{type:"button",onclick:()=>{ select(n); clearSearch(); }},el("strong",{},n)," ",el("span",{class:"muted"},crateKind(n)),hiddenNote(n)));
+    const rows=[...hits.crates].map(n=>el("button",{type:"button",onclick:()=>{ select(n); clearSearch(); }},el("strong",{},n)," ",el("span",{class:"muted"},hasRepositories?`${crateRepository(n)} · ${crateKind(n)}`:crateKind(n)),hiddenNote(n)));
     box.replaceChildren(...(rows.length ? rows : [el("div", { class: "empty" }, "Nothing matches.")]));
     box.hidden = false;
   }
@@ -1269,6 +1302,7 @@
   function hiddenWhy(name) {
     const why = [];
     if (!kindShown(name)) why.push(`its kind, ${crateKind(name)}, is hidden`);
+    if (!repoShown(name)) why.push(`its repository, ${crateRepository(name)}, is hidden`);
     const status = concernOf(name).status;
     if (!statusShown(status)) why.push(`the ${state.show} view leaves out a ${STATUS_WORDS[status].toLowerCase()}`);
     return why.join(", and ");
@@ -1306,9 +1340,9 @@
     paint();
   });
   $("search").addEventListener("keydown", (ev) => { if (ev.key === "Escape") clearSearch(); });
-  // The Crates and Arrows menus: a button opens its list; Escape, a click
-  // outside, or focus leaving it closes it. One is open at a time.
-  const menus = ["crates", "arrows"];
+  // The Crates, Arrows and Repositories menus: a button opens its list;
+  // Escape, a click outside, or focus leaving it closes it. One is open at a time.
+  const menus = ["crates", "arrows", "repos"];
   let pointerDown = false;
   document.addEventListener("pointerdown", () => { pointerDown = true; }, true);
   document.addEventListener("pointerup", () => { setTimeout(() => { pointerDown = false; }, 0); }, true);
@@ -1352,10 +1386,16 @@
     state.hiddenRoles = new Set(all ? [] : Object.keys(ROLE_ABOUT));
     redrawAll();
   }
+  function setRepos(all) {
+    state.hiddenRepositories = new Set(all ? [] : (source.repositories || []));
+    redrawAll();
+  }
   $("crates-all").addEventListener("click", () => setCrates(true));
   $("crates-none").addEventListener("click", () => setCrates(false));
   $("arrows-all").addEventListener("click", () => setArrows(true));
   $("arrows-none").addEventListener("click", () => setArrows(false));
+  $("repos-all").addEventListener("click", () => setRepos(true));
+  $("repos-none").addEventListener("click", () => setRepos(false));
   // Every layer at once; one layer's name still toggles just that layer.
   function setLayers(shown) {
     state.hiddenLayers = new Set(shown ? [] : concerns.layers.map((l) => l.id));
@@ -1372,6 +1412,7 @@
     state.hiddenRoles = new Set();
     state.hiddenLayers = new Set();
     state.hiddenPrograms = new Set();
+    state.hiddenRepositories = new Set();
     if (state.show !== DEFAULT_SHOW) { state.show = DEFAULT_SHOW; derive(); }
     for (const input of document.querySelectorAll("#show-set input")) input.checked = input.value === DEFAULT_SHOW;
     for (const box of document.querySelectorAll(".menu-panel input[type=checkbox]")) box.checked = box.defaultChecked;

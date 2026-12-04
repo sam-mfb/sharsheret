@@ -182,6 +182,10 @@ fn modules(modules: &BTreeMap<ModuleId, MapModule>) -> BTreeMap<String, Spanned<
             let doc = ModuleDoc {
                 status,
                 name: module.name.clone(),
+                repository: module
+                    .repository
+                    .as_ref()
+                    .map(|repo| unplaced(repo.clone())),
                 surface: module
                     .surface
                     .iter()

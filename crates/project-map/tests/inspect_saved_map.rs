@@ -82,6 +82,7 @@ fn follow_a_reviewed_handoff_to_source_and_distinguish_a_deferred_route() {
                 MapModule {
                     status: Status::Observed,
                     name: name.into(),
+                    repository: None,
                     surface: vec![],
                     description: Review::Unreviewed,
                 },
