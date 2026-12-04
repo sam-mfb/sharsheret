@@ -97,7 +97,7 @@ target/debug/sst draft render docs/architecture/sharsheret.toml --out target/dra
 target/debug/sst draft preview docs/architecture/sharsheret.toml   # http://127.0.0.1:8000/, reloads on save
 ```
 
-Edit the draft while the preview runs, and the page reloads. If the draft has a problem, the preview keeps the last good page and shows the problem.
+Edit the draft while the preview runs, and the page reloads. If the draft has a problem, the preview keeps the last good page and shows the problem. Proposed modules in a format 4 draft can also set `repository = "<name>"` when they belong to another repository than the map's own project; `sst draft check`, `sst draft render`, and the map page label each module's repository and let you filter by repository.
 
 ## Where to read more
 

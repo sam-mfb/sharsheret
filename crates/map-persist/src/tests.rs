@@ -71,6 +71,7 @@ fn draft(base: DraftBase, update: Updates, remove: Removals) -> Draft {
             MapModule {
                 status: Status::ProposedAddition,
                 name: "cache".into(),
+                repository: None,
                 surface: vec![SurfaceItem {
                     name: "Cache".into(),
                     kind: ItemKind::Type,
@@ -266,9 +267,9 @@ review = { state = "unreviewed" }
 
 #[test]
 fn an_unknown_version_is_refused_at_its_line() {
-    let error = refused("kind = \"map\"\nformat = 4\n");
+    let error = refused("kind = \"map\"\nformat = 5\n");
     assert_eq!(error.position, position(2, 10));
-    assert!(error.message.contains("version 4"), "{}", error.message);
+    assert!(error.message.contains("version 5"), "{}", error.message);
 }
 
 #[test]
@@ -411,7 +412,7 @@ fn format_1_still_loads_each_citation_as_a_list_of_one() {
     assert_eq!(route.use_sites, [CitationId("s".into())]);
     assert_eq!(route.hops[0].evidence, [CitationId("n".into())]);
     let saved = save(&MapDocument::Draft(draft.clone()));
-    assert!(saved.starts_with("format = 3"), "{saved}");
+    assert!(saved.starts_with("format = 4"), "{saved}");
     assert!(saved.contains("use_sites = [\"s\"]"), "{saved}");
     assert!(saved.contains("evidence = [\"n\"]"), "{saved}");
     assert_eq!(load(&saved).unwrap(), MapDocument::Draft(draft));
@@ -539,7 +540,7 @@ fn the_examples_in_the_format_document_load_as_one_draft() {
         .collect();
     assert_eq!(blocks.len(), 5);
     let text = format!(
-        "format = 3\nkind = \"draft\"\nbase = \"m.toml\"\n\n{}",
+        "format = 4\nkind = \"draft\"\nbase = \"m.toml\"\n\n{}",
         blocks.join("\n")
     );
     let Ok(MapDocument::Draft(draft)) = load(&text) else {
@@ -765,4 +766,65 @@ fn an_observed_set_aside_route_round_trips_in_the_existing_format() {
     assert!(text.contains("state = \"deferred\""));
     assert!(text.contains("Only the declared dependency remains."));
     round_trip(document);
+}
+
+fn repository_draft(format: u32, extra: &str) -> String {
+    format!(
+        "format = {format}\nkind = \"draft\"\nproject = \"p\"\n\n[modules.pro]\nname = \"pro\"\n{extra}review = {{ state = \"unreviewed\" }}\n"
+    )
+}
+
+#[test]
+fn modules_of_older_formats_and_without_repository_load_as_none() {
+    for format in 1..=4 {
+        let Ok(MapDocument::Draft(draft)) = load(&repository_draft(format, "")) else {
+            panic!("not a draft")
+        };
+        assert_eq!(draft.modules[&ModuleId("pro".into())].repository, None);
+    }
+}
+
+#[test]
+fn repository_round_trips_in_format_4_and_is_omitted_when_none() {
+    let text = repository_draft(4, "repository = \"kkt-pro\"\n");
+    let Ok(MapDocument::Draft(draft)) = load(&text) else {
+        panic!("not a draft")
+    };
+    assert_eq!(
+        draft.modules[&ModuleId("pro".into())].repository.as_deref(),
+        Some("kkt-pro")
+    );
+    let saved = save(&MapDocument::Draft(draft.clone()));
+    assert!(saved.starts_with("format = 4"), "{saved}");
+    assert!(saved.contains("repository = \"kkt-pro\""), "{saved}");
+    assert_eq!(load(&saved).unwrap(), MapDocument::Draft(draft));
+
+    // Also round-trips on a saved map, and modules with `None` omit `repository`.
+    let mut map = project_map::example::sharsheret();
+    let first = map.modules.keys().next().unwrap().clone();
+    map.modules.get_mut(&first).unwrap().repository = Some("kkt-pro".into());
+    let saved_map = save(&MapDocument::Map(map.clone()));
+    assert_eq!(saved_map.matches("repository =").count(), 1, "{saved_map}");
+    round_trip(MapDocument::Map(map));
+}
+
+#[test]
+fn repository_is_refused_before_format_4_and_when_blank() {
+    for format in 1..=3 {
+        let error = refused(&repository_draft(format, "repository = \"kkt-pro\"\n"));
+        assert_eq!(
+            error.message,
+            format!("`repository` is written in format 4 and later, not format {format}")
+        );
+        assert_eq!(error.position, position(7, 14));
+    }
+    for blank in ["", "   "] {
+        let error = refused(&repository_draft(4, &format!("repository = \"{blank}\"\n")));
+        assert!(
+            error.message.contains("`repository` must not be blank"),
+            "{}",
+            error.message
+        );
+        assert_eq!(error.position, position(7, 14));
+    }
 }

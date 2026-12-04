@@ -254,6 +254,7 @@ impl Decoder<'_> {
                         |review| self.module_review(review),
                     )?,
                     name: doc.name.clone(),
+                    repository: self.repository(doc)?,
                     surface,
                     description: self.module_review(&doc.review)?,
                 };
@@ -357,6 +358,31 @@ impl Decoder<'_> {
                 .map(CitationId)
                 .collect()),
         }
+    }
+
+    /// A module's repository, when outside the map's own project. `repository`
+    /// is written in format 4 and later; left out, it means the map's own
+    /// project.
+    fn repository(&self, module: &ModuleDoc) -> Result<Option<String>> {
+        let Some(repo) = &module.repository else {
+            return Ok(None);
+        };
+        if self.version < REPOSITORY_VERSION {
+            return Err(self.error(
+                repo.span(),
+                format!(
+                    "`repository` is written in format {REPOSITORY_VERSION} and later, not format {}",
+                    self.version
+                ),
+            ));
+        }
+        if repo.get_ref().trim().is_empty() {
+            return Err(self.error(
+                repo.span(),
+                "`repository` must not be blank; leave it out for the map's own project".into(),
+            ));
+        }
+        Ok(Some(repo.get_ref().clone()))
     }
 
     /// A surface item's users, sorted. `used_by` is written in format 3 and

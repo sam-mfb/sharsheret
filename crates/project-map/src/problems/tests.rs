@@ -49,6 +49,7 @@ fn module(status: Status<ModuleDescription>) -> MapModule {
     MapModule {
         status,
         name: "ignored".into(),
+        repository: None,
         surface: vec![],
         description: Review::Unreviewed,
     }

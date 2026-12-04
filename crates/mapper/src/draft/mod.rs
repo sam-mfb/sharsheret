@@ -186,13 +186,17 @@ pub fn describe_layer_warnings(warnings: &LayerWarnings, over_base: bool) -> Vec
 }
 
 /// `sst draft check`: reports each layer warning and each problem, and
-/// fails if there are problems. Warnings alone do not fail it.
+/// fails if there are problems. Warnings alone do not fail it. When modules
+/// span more than one repository, lists each repository and its modules.
 pub fn check(draft: &Path, files: &mut dyn DraftFiles) -> Result<(), DraftError> {
-    let built = build(draft, files);
-    note_warnings(draft, files, &built.warnings);
-    match built.page {
-        Ok(_) => {
+    let laid = lay_over(draft, files, &mut vec![]);
+    note_warnings(draft, files, &laid.warnings);
+    match laid.map {
+        Ok(map) => {
             files.note(&format!("{}: no problems", draft.display()));
+            for line in repository_notes(&map) {
+                files.note(&line);
+            }
             Ok(())
         }
         Err(problems) => report(files, problems),
@@ -202,10 +206,11 @@ pub fn check(draft: &Path, files: &mut dyn DraftFiles) -> Result<(), DraftError>
 /// `sst draft render`: writes the page to `out`, or reports each problem and
 /// fails. It reports the layer warnings either way; the page lists them too.
 pub fn render(draft: &Path, out: &Path, files: &mut dyn DraftFiles) -> Result<(), DraftError> {
-    let built = build(draft, files);
-    note_warnings(draft, files, &built.warnings);
-    match built.page {
-        Ok(page) => {
+    let laid = lay_over(draft, files, &mut vec![]);
+    note_warnings(draft, files, &laid.warnings);
+    match laid.map {
+        Ok(map) => {
+            let page = map_web::page_with_warnings(&map, &laid.warnings);
             files
                 .write(out, &page)
                 .map_err(|source| DraftError::Write {
@@ -213,6 +218,9 @@ pub fn render(draft: &Path, out: &Path, files: &mut dyn DraftFiles) -> Result<()
                     source,
                 })?;
             files.note(&format!("wrote the draft's page to {}", out.display()));
+            for line in repository_notes(&map) {
+                files.note(&line);
+            }
             Ok(())
         }
         Err(problems) => report(files, problems),
@@ -223,6 +231,45 @@ fn note_warnings(draft: &Path, files: &mut dyn DraftFiles, warnings: &[String]) 
     for warning in warnings {
         files.note(&format!("{}: {warning}", draft.display()));
     }
+}
+
+/// One note per repository when any module belongs to another repository than
+/// the map's own project, listing the map's own project first and then other
+/// repositories in sorted order.
+fn repository_notes(map: &ProjectMap) -> Vec<String> {
+    let mut own = Vec::new();
+    let mut others: std::collections::BTreeMap<&str, Vec<&str>> = std::collections::BTreeMap::new();
+    for (id, module) in &map.modules {
+        match module.repository.as_deref() {
+            Some(repo) if repo != map.project => {
+                others.entry(repo).or_default().push(id.0.as_str());
+            }
+            Some(_) | None => own.push(id.0.as_str()),
+        }
+    }
+    if others.is_empty() {
+        return Vec::new();
+    }
+    let format_group = |repo: &str, modules: &[&str]| {
+        let word = if modules.len() == 1 {
+            "module"
+        } else {
+            "modules"
+        };
+        format!(
+            "repository {repo} ({} {word}): {}",
+            modules.len(),
+            modules.join(", ")
+        )
+    };
+    let mut notes = Vec::new();
+    if !own.is_empty() {
+        notes.push(format_group(&map.project, &own));
+    }
+    for (repo, modules) in others {
+        notes.push(format_group(repo, &modules));
+    }
+    notes
 }
 
 /// `sst draft preview`: builds the draft and shows the result, then waits

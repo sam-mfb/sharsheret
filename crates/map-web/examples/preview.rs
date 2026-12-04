@@ -107,6 +107,7 @@ fn propose(map: &mut ProjectMap) {
         MapModule {
             status: Status::ProposedAddition,
             name: "map-cache".into(),
+            repository: None,
             surface: vec![],
             description: judged(
                 &note,

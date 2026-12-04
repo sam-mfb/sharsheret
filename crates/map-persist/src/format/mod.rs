@@ -8,9 +8,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use toml::Spanned;
 
-/// The version this program writes. Format 3 adds `used_by` to surface
-/// items. This program still reads formats 1 and 2.
-pub const VERSION: u32 = 3;
+/// The version this program writes. Format 4 adds `repository` to modules.
+/// This program still reads formats 1, 2 and 3.
+pub const VERSION: u32 = 4;
 
 /// Format 1 cites one fact for a route's use site, a hop and a stopped end.
 /// Format 2 cites a list for each.
@@ -18,6 +18,9 @@ pub const FIRST_VERSION: u32 = 1;
 
 /// The first version whose surface items may have `used_by`.
 pub const USED_BY_VERSION: u32 = 3;
+
+/// The first version whose modules may have `repository`.
+pub const REPOSITORY_VERSION: u32 = 4;
 
 /// Read first, to choose how to read the rest.
 #[derive(Deserialize)]
@@ -96,6 +99,10 @@ pub struct ModuleDoc {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub status: Option<StatusDoc>,
     pub name: String,
+    /// The repository this module belongs to, when outside the map's own
+    /// project. Format 4 and later.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub repository: Option<Spanned<String>>,
     #[serde(default)]
     pub surface: Vec<SurfaceDoc>,
     pub review: Spanned<ReviewDoc>,

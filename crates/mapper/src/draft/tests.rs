@@ -365,3 +365,59 @@ fn a_draft_with_problems_still_gives_its_layer_warnings() {
     assert!(check(&draft_path(), &mut files).is_err());
     assert_eq!(files.notes[0], format!("plans/draft.toml: {UPWARD}"));
 }
+
+#[test]
+fn check_and_render_show_repositories_and_layer_warnings_for_multi_repo_drafts() {
+    let mut files = files();
+    let multi_draft = r#"format = 4
+kind = "draft"
+base = "base.toml"
+
+[modules.kkt-pro-auth]
+name = "kkt-pro-auth"
+repository = "kkt-pro"
+review = { state = "unreviewed" }
+
+[[dependencies]]
+from = "project-graph"
+to = "map-builder"
+review = { state = "unreviewed" }
+"#;
+    files.set("plans/draft.toml", multi_draft);
+
+    check(&draft_path(), &mut files).unwrap();
+    assert_eq!(files.notes[0], format!("plans/draft.toml: {UPWARD}"));
+    assert!(
+        files
+            .notes
+            .iter()
+            .any(|n| n.contains("repository sharsheret (") && n.contains("mapper")),
+        "{:?}",
+        files.notes
+    );
+    assert!(
+        files
+            .notes
+            .iter()
+            .any(|n| n == "repository kkt-pro (1 module): kkt-pro-auth"),
+        "{:?}",
+        files.notes
+    );
+
+    files.notes.clear();
+    let out = PathBuf::from("/work/multi.html");
+    render(&draft_path(), &out, &mut files).unwrap();
+    assert_eq!(files.notes[0], format!("plans/draft.toml: {UPWARD}"));
+    assert!(
+        files
+            .notes
+            .iter()
+            .any(|n| n == "repository kkt-pro (1 module): kkt-pro-auth"),
+        "{:?}",
+        files.notes
+    );
+    let html = &files.written[&out];
+    assert!(html.contains(UPWARD));
+    assert!(html.contains(r#""repositories":["sharsheret","kkt-pro"]"#));
+    assert!(html.contains(r#""repository":"kkt-pro""#));
+}

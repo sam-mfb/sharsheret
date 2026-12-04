@@ -50,6 +50,7 @@ fn cache() -> MapModule {
     MapModule {
         status: Status::ProposedAddition,
         name: "map-cache".into(),
+        repository: None,
         surface: vec![],
         description: judged(ModuleDescription {
             concern: "Keeps built maps in memory.".into(),
@@ -504,4 +505,23 @@ fn a_refused_module_removal_takes_nothing_with_it() {
         result.map.dependencies[&dependency_id("mapper", "map-persist")].status,
         Status::Observed
     );
+}
+
+#[test]
+fn proposed_module_keeps_its_repository_when_combined_with_base() {
+    let base = sharsheret();
+    let mut d = draft();
+    let mut pro = cache();
+    pro.name = "kkt-pro-auth".into();
+    pro.repository = Some("kkt-pro".into());
+    d.modules.insert(module_id("kkt-pro-auth"), pro);
+    let result = combine(&d, Some(&base)).unwrap();
+    assert!(result.problems.is_empty(), "{:?}", result.problems);
+    assert_eq!(
+        result.map.modules[&module_id("kkt-pro-auth")]
+            .repository
+            .as_deref(),
+        Some("kkt-pro")
+    );
+    assert_eq!(result.map.modules[&module_id("mapper")].repository, None);
 }

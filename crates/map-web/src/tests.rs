@@ -131,3 +131,62 @@ fn a_page_with_warnings_lists_them_and_a_plain_page_has_none() {
     assert_eq!(embedded(&page)["warnings"], serde_json::json!(warnings));
     assert!(page.contains(r#"id="warnings""#));
 }
+
+#[test]
+fn viewer_embeds_and_formats_module_repositories_and_includes_repo_filter() {
+    let mut map = sharsheret();
+    let first = map.modules.keys().next().unwrap().clone();
+    map.modules.get_mut(&first).unwrap().repository = Some("kkt-pro".into());
+    let rendered = page(&map);
+    let data = embedded(&rendered);
+    assert_eq!(
+        data["repositories"],
+        serde_json::json!(["sharsheret", "kkt-pro"])
+    );
+    let first_crate = data["crates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["name"] == first.0)
+        .unwrap();
+    assert_eq!(first_crate["repository"], "kkt-pro");
+    assert!(rendered.contains(r#"id="repos-menu""#));
+    assert!(rendered.contains("repo-badge"));
+
+    let start = SCRIPT
+        .find("function subtitle(c)")
+        .expect("subtitle function");
+    let end = start + SCRIPT[start..].find("\n  }").expect("subtitle closes") + "\n  }".len();
+    let subtitle_fn = &SCRIPT[start..end];
+    let script = format!(
+        r#"
+const STATUS_TAGS = {{ addition: "new", update: "update", removal: "remove" }};
+const markOf = (status) => (status !== "observed" ? status : null);
+{subtitle_fn}
+console.log(JSON.stringify([
+  subtitle({{ repository: "kkt-pro", program: false, kind: "logic", status: "addition" }}),
+  subtitle({{ repository: "kkt-pro", program: true, kind: "composition", status: "observed" }}),
+  subtitle({{ repository: null, program: false, kind: "logic", status: "addition" }}),
+]));
+"#
+    );
+    let output = std::process::Command::new("node")
+        .arg("-e")
+        .arg(script)
+        .output()
+        .expect("node runs");
+    assert!(
+        output.status.success(),
+        "node failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let got: Vec<String> = serde_json::from_slice(&output.stdout).expect("valid JSON");
+    assert_eq!(
+        got,
+        [
+            "kkt-pro · logic · new",
+            "kkt-pro · program · composition",
+            "logic · new",
+        ]
+    );
+}

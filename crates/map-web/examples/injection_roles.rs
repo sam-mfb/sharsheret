@@ -26,6 +26,7 @@ fn module(kind: ModuleKind, layer: &str, concern: &str) -> MapModule {
     MapModule {
         status: Status::Observed,
         name: "sample".into(),
+        repository: None,
         surface: vec![],
         description: Review::Judged {
             judgment: ModuleDescription {
