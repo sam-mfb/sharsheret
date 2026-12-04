@@ -89,7 +89,13 @@ fn a_draft_is_laid_over_the_base_beside_it() {
 fn check_reports_no_problems_or_each_problem_with_its_place() {
     let mut files = files();
     check(&draft_path(), &mut files).unwrap();
-    assert_eq!(files.notes, ["plans/draft.toml: no problems"]);
+    assert_eq!(
+        files.notes,
+        [
+            "plans/draft.toml: the base map already has 0 dependencies that point up the layers",
+            "plans/draft.toml: no problems"
+        ]
+    );
 
     let mut files = files_with_draft(&DRAFT.replace("unreviewed", "unknown"));
     let error = check(&draft_path(), &mut files).unwrap_err();
@@ -112,8 +118,8 @@ fn check_reports_what_does_not_fit_the_base() {
     let mut files = files_with_draft(&format!("{DRAFT}\n[remove]\nmodules = [\"ghost\"]\n"));
     assert!(check(&draft_path(), &mut files).is_err());
     assert_eq!(
-        files.notes,
-        ["plans/draft.toml: removes module ghost, which the base map does not have"]
+        files.notes.last().unwrap(),
+        "plans/draft.toml: removes module ghost, which the base map does not have"
     );
 }
 
@@ -282,4 +288,80 @@ fn every_draft_problem_reads_as_a_sentence() {
         text,
         "updates module cache, which the base map has not judged, without concern or kind"
     );
+}
+
+/// `DRAFT` plus a dependency of project-graph, in the example's Evidence
+/// layer, on map-builder, in Map, which is listed above it.
+fn upward_draft() -> String {
+    format!(
+        "{DRAFT}\n[[dependencies]]\nfrom = \"project-graph\"\nto = \"map-builder\"\nreview = {{ state = \"unreviewed\" }}\n"
+    )
+}
+
+const UPWARD: &str = "warning: module project-graph in layer Evidence uses module map-builder in layer Map, which is listed above it; layers run from top to bottom, so a module's layer should sit at or above every layer it uses";
+
+#[test]
+fn check_warns_of_a_dependency_the_draft_points_up_the_layers_and_still_passes() {
+    let mut files = files_with_draft(&upward_draft());
+    check(&draft_path(), &mut files).unwrap();
+    assert_eq!(
+        files.notes,
+        [
+            format!("plans/draft.toml: {UPWARD}"),
+            "plans/draft.toml: the base map already has 0 dependencies that point up the layers"
+                .into(),
+            "plans/draft.toml: no problems".to_string()
+        ]
+    );
+}
+
+#[test]
+fn check_counts_the_base_map_s_upward_dependencies_without_listing_them() {
+    let mut base = project_map::example::sharsheret();
+    let mut upward = base.dependencies.values().next().unwrap().clone();
+    upward.status = project_map::Status::Observed;
+    for (from, to) in [("project-graph", "map-builder"), ("map-builder", "mapper")] {
+        base.dependencies.insert(
+            project_map::DependencyId {
+                from: project_map::ModuleId(from.into()),
+                to: project_map::ModuleId(to.into()),
+            },
+            upward.clone(),
+        );
+    }
+    let mut files = Files::with(&[
+        ("plans/draft.toml", DRAFT),
+        (
+            "plans/base.toml",
+            &map_persist::save(&MapDocument::Map(base)),
+        ),
+    ]);
+    check(&draft_path(), &mut files).unwrap();
+    assert_eq!(
+        files.notes,
+        [
+            "plans/draft.toml: the base map already has 2 dependencies that point up the layers",
+            "plans/draft.toml: no problems"
+        ]
+    );
+}
+
+#[test]
+fn the_page_and_render_give_the_layer_warnings_too() {
+    let mut files = files_with_draft(&upward_draft());
+    let built = build(&draft_path(), &files);
+    assert_eq!(built.warnings[0], UPWARD);
+    assert!(built.page.unwrap().contains(UPWARD));
+    render(&draft_path(), Path::new("draft.html"), &mut files).unwrap();
+    assert_eq!(files.notes[0], format!("plans/draft.toml: {UPWARD}"));
+}
+
+#[test]
+fn a_draft_with_problems_still_gives_its_layer_warnings() {
+    let mut files = files_with_draft(&format!(
+        "{}\n[remove]\nmodules = [\"ghost\"]\n",
+        upward_draft()
+    ));
+    assert!(check(&draft_path(), &mut files).is_err());
+    assert_eq!(files.notes[0], format!("plans/draft.toml: {UPWARD}"));
 }

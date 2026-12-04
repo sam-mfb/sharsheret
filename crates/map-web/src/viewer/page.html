@@ -117,6 +117,10 @@ code, .mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; 
 .results button:hover, .results button:focus { background: var(--hit); }
 .results .crate-name { color: var(--muted); }
 
+.warnings { margin: 12px 16px 0; padding: 8px 12px; background: var(--panel); border: 1px solid var(--line); border-left: 4px solid #c58a00; border-radius: 6px; }
+.warnings summary { cursor: pointer; font-weight: 600; }
+.warnings ul { margin: 6px 0 0; padding-left: 20px; }
+
 .layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, 420px); gap: 16px; padding: 16px; }
 @media (max-width: 900px) { .layout { grid-template-columns: 1fr; } }
 .canvas { min-width: 0; }
@@ -525,6 +529,7 @@ code, .mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; 
   </div>
 </header>
 <div id="results" class="results" hidden></div>
+<details id="warnings" class="warnings" hidden><summary id="warnings-summary"></summary><ul id="warnings-list"></ul></details>
 <main class="layout">
   <section class="canvas" aria-label="Module graph">
     <div class="layers-all" role="group" aria-label="Every layer at once">Layers: <button type="button" id="layers-show" class="linkish-button">Show all</button><span aria-hidden="true">|</span><button type="button" id="layers-hide" class="linkish-button">Hide all</button></div>

@@ -1294,6 +1294,11 @@
   $("map-title").textContent = document.title;
   const built = source.meta.source;
   $("meta").textContent = built ? [built.revision, built.target, built.configuration].join(" · ") : "Draft: no source analyzed";
+  if (source.warnings.length) {
+    $("warnings-summary").textContent = `${source.warnings.length} warning${source.warnings.length === 1 ? "" : "s"}`;
+    $("warnings-list").replaceChildren(...source.warnings.map((line) => el("li", {}, line)));
+    $("warnings").hidden = false;
+  }
 
   $("search").addEventListener("input", (ev) => {
     state.query = ev.target.value.trim().toLowerCase();

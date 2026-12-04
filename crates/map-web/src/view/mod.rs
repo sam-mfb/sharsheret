@@ -30,6 +30,9 @@ pub struct View {
     pub route_counts: RouteCountsByView,
     pub evidence: BTreeMap<String, Evidence>,
     pub gaps: Vec<Evidence>,
+    /// Lines the page shows above the map, such as a draft's layer
+    /// warnings. Empty for most maps.
+    pub warnings: Vec<String>,
 }
 
 /// Route review totals for each displayed view, separate from module deferrals.
@@ -407,6 +410,7 @@ pub fn view(map: &ProjectMap) -> View {
             .map(|(id, e)| (citation(id), evidence_view(e)))
             .collect(),
         gaps: map.coverage_gaps.iter().map(evidence_view).collect(),
+        warnings: vec![],
     }
 }
 

@@ -121,3 +121,13 @@ console.log(JSON.stringify([
         ]
     );
 }
+
+#[test]
+fn a_page_with_warnings_lists_them_and_a_plain_page_has_none() {
+    let map = sharsheret();
+    assert_eq!(embedded(&page(&map))["warnings"], serde_json::json!([]));
+    let warnings = vec!["module a in layer Low uses module b in layer High".to_string()];
+    let page = page_with_warnings(&map, &warnings);
+    assert_eq!(embedded(&page)["warnings"], serde_json::json!(warnings));
+    assert!(page.contains(r#"id="warnings""#));
+}
