@@ -1,6 +1,6 @@
 use super::*;
 use crate::fixture::{self, Scratch};
-use crate::store::DirStore;
+use crate::store::{DirStore, WorkbookReader};
 use crate::workbook::{ByteOffsets, ClusterPlan, Presentation, present};
 
 struct Session {
@@ -916,6 +916,7 @@ fn help_and_instructions_guide_heredoc_file_flags_and_warn_against_double_quotes
         help_text.contains("Never put free text in\ndouble quotes"),
         "{help_text}"
     );
+    assert!(help_text.contains("--reuse-answers"), "{help_text}");
 
     let text = instructions("sst eval", &workbook);
     assert!(text.contains("--reason-file -"), "{text}");

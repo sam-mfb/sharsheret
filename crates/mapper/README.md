@@ -8,7 +8,7 @@
 sst map <root> --language <rust|typescript> [--cache <dir>] [--exclude <list>] \
     --target <target> [--target <target> ...] --configuration <settings> \
     --evaluator <manual|llm> [--workbook <dir>] [--agent <none|wait|claude>] \
-    [--layers <list> | --draft <draft.toml>] \
+    [--reuse-answers <old workbook>] [--layers <list> | --draft <draft.toml>] \
     --out <map.toml> [--page <map.html>] [--serve <address>]
 ```
 
@@ -21,6 +21,7 @@ sst map <root> --language <rust|typescript> [--cache <dir>] [--exclude <list>] \
 | `--target`, `--configuration` | The build to analyze, in the grapher's terms. For Rust, the target is a package, optionally with one target as `package/bin:name`, and the configuration is `default features` or Cargo flags such as `--features x`. For TypeScript, the target is the tsconfig file, relative to the root, and the configuration is `tsconfig`. `--target` can be given more than once; `sst map` joins the values with commas into one target, as in `--target kkt --target kkt-keymode`, which is the same as `--target kkt,kkt-keymode`. The Rust grapher reads that as several packages built together; see below. The TypeScript grapher refuses it. |
 | `--evaluator` | Who judges the graph. `manual` needs `--workbook`. `llm` asks Claude and needs `ANTHROPIC_API_KEY`; without it, `sst map` stops before analysis. |
 | `--agent` | For `manual`: who answers while `sst map` runs. `none` (the default when the option is left out) stops after writing the workbook. `wait` shows the request and checks every 5 seconds for a submission, for up to 4 hours. `claude` runs Claude Code in the project directory; `sst` must be on `PATH` for it to run `sst eval`. |
+| `--reuse-answers` | For `manual`: an older workbook directory to copy still-valid answers from when starting a fresh `--workbook`. The old workbook is read-only. Each old answer whose citations (routes, facts, modules, pieces) still resolve and that passes the normal checks is copied; stale or failing answers are dropped and reported with their reasons, and anything left unanswered is left for the agent. When the graph is unchanged and every answer from a submitted workbook is reused, the new workbook is submitted automatically with no agent run. |
 | `--layers` | Fixes the map's layers in advance, from top to bottom, separated by commas. The first layer holds the program, which uses the others, and the last the foundations. The evaluator then names one of these layers for each module it judges, and defers, with a reason, a module that fits none. Without `--layers` or `--draft`, the evaluator proposes the layers. |
 | `--draft` | Fixes the layers from a draft laid over its base map: the combined map's layers, top to bottom. Each module's layer in the combined map is shown to the evaluator as a hint, not a rule. A draft with problems stops `sst map` before analysis. Cannot be given with `--layers`. |
 | `--out` | Where to save the map. map-persist writes it, and it can be reopened without analysis. |
@@ -91,7 +92,7 @@ target/debug/sst map . --language rust --target mapper --configuration "default 
     --out docs/architecture/sharsheret-map.toml --page target/sst-self/map.html
 ```
 
-A workbook for an older commit is refused rather than reused, since its answers cite another graph. So is a workbook made with other fixed layers, or with none when this run fixes them: its answers were checked against the old layers. Start a fresh workbook directory to change the layers. `tests/checked_in_map.rs` checks that the checked-in map still loads, fits together and renders with `sst show`, so a change to the saved format or the map's rules that breaks it fails the tests.
+A workbook for an older commit is refused rather than overwritten, since its answers cite another graph. To carry answers forward on a new commit, point `--workbook` at a fresh directory and pass `--reuse-answers <old workbook>`: `sst map` reads the old workbook without modifying it, copies every answer whose citations still resolve and that passes the checks, reports how many were copied and dropped with reasons, and skips the agent when nothing changed. A workbook made with other fixed layers, or with none when this run fixes them, is also refused rather than resumed: start a fresh workbook directory (with `--reuse-answers` to keep answers whose layers still fit). `tests/checked_in_map.rs` checks that the checked-in map still loads, fits together and renders with `sst show`, so a change to the saved format or the map's rules that breaks it fails the tests.
 
 ## Example: the TypeScript sample
 

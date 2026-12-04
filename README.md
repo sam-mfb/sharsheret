@@ -64,6 +64,8 @@ You don't have to answer everything: modules and routes you leave alone stay on 
 
 To have Claude Code answer instead, add `--agent claude` and put `sst` on your `PATH` (`PATH="$PWD/target/debug:$PATH"`). It answers the whole workbook in one run of a few minutes. That is how `docs/architecture/sharsheret-map.toml` was made.
 
+To refresh a map on a newer commit without re-answering from scratch, point `--workbook` at a fresh directory and pass `--reuse-answers <old workbook>`. It reads the old workbook without modifying it, copies every answer whose citations still resolve and that still passes the checks, reports how many were copied and dropped (with each drop's reason), and leaves only new or stale questions for the agent. When the graph has not changed and all answers from a submitted workbook are reused, no agent runs.
+
 ### 3. Map a TypeScript project
 
 `crates/project-graph-typescript/sample` is a small npm workspace. Map it the same way, with `--agent claude` or by answering it yourself:

@@ -12,7 +12,7 @@ use graph_evaluator_manual::evaluator::{AgentRunner, ManualEvaluator, ReturnAtOn
 use graph_evaluator_manual::runners::{
     ClaudeCode, SystemPause, SystemProcesses, WaitForSubmission, suggested_claude_args,
 };
-use graph_evaluator_manual::store::DirStore;
+use graph_evaluator_manual::store::{DirStore, WorkbookReader};
 use project_graph::{BuildSelection, ProjectGrapher};
 use project_graph_rust::{
     PINNED_TOOLCHAIN, RustGrapher, RustGrapherSettings, ToolchainCargo, build_driver,
@@ -69,6 +69,9 @@ pub enum EvaluatorChoice {
         workbook: PathBuf,
         /// Who answers it while `sst map` runs.
         agent: Agent,
+        /// An older workbook directory (read-only) to copy still-valid answers
+        /// from when starting a fresh workbook.
+        reuse_answers: Option<PathBuf>,
     },
     /// A language model.
     Llm,
@@ -222,7 +225,34 @@ impl Implementations for Installed {
     ) -> Result<Box<dyn GraphEvaluator>, Unavailable> {
         let clusters = cluster_plan(layers)?;
         match choice {
-            EvaluatorChoice::Manual { workbook, agent } => {
+            EvaluatorChoice::Manual {
+                workbook,
+                agent,
+                reuse_answers,
+            } => {
+                if let Some(old_workbook) = reuse_answers {
+                    if same_directory(workbook, old_workbook) {
+                        return Err(Unavailable(format!(
+                            "--reuse-answers must point to a different directory than --workbook ({})",
+                            workbook.display()
+                        )));
+                    }
+                    let reader = DirStore::new(old_workbook.clone());
+                    match reader.load_workbook() {
+                        Ok(Some(_)) => {}
+                        Ok(None) => {
+                            return Err(Unavailable(format!(
+                                "there is no workbook to reuse answers from at {}",
+                                old_workbook.display()
+                            )));
+                        }
+                        Err(error) => {
+                            return Err(Unavailable(format!(
+                                "reading workbook to reuse answers from: {error}"
+                            )));
+                        }
+                    }
+                }
                 let runner: Box<dyn AgentRunner> = match agent {
                     Agent::None => Box::new(ReturnAtOnce),
                     Agent::Wait => Box::new(
@@ -242,7 +272,7 @@ impl Implementations for Installed {
                         selection.root.clone(),
                     )),
                 };
-                Ok(Box::new(ManualEvaluator::new(
+                let mut evaluator = ManualEvaluator::new(
                     Box::new(DirStore::new(workbook.clone())),
                     runner,
                     Box::new(CheckoutLines::new(selection.root.clone())),
@@ -252,7 +282,14 @@ impl Implementations for Installed {
                         clusters,
                         local_paths: self.local_paths.clone(),
                     },
-                )))
+                );
+                if let Some(old_workbook) = reuse_answers {
+                    evaluator = evaluator.with_reuse(
+                        Box::new(DirStore::new(old_workbook.clone())),
+                        Box::new(std::io::stderr()),
+                    );
+                }
+                Ok(Box::new(evaluator))
             }
             EvaluatorChoice::Llm => {
                 let Some(api_key) = &self.anthropic_api_key else {
@@ -281,3 +318,13 @@ impl Implementations for Installed {
 
 #[cfg(test)]
 mod tests;
+
+fn same_directory(a: &Path, b: &Path) -> bool {
+    if a == b {
+        return true;
+    }
+    matches!(
+        (std::fs::canonicalize(a), std::fs::canonicalize(b)),
+        (Ok(ca), Ok(cb)) if ca == cb
+    )
+}

@@ -13,10 +13,14 @@
 
 use crate::checking::{self, Finding};
 use crate::commands;
-use crate::store::{StoreError, WorkbookStore};
+use crate::reuse;
+use crate::store::{StoreError, WorkbookReader, WorkbookStore};
 use crate::workbook::{self, ClusterPlan, Presentation, SourceLines};
 use graph_evaluator::{EvaluationError, GraphEvaluation, GraphEvaluator};
 use project_graph::ProjectGraph;
+use std::cell::RefCell;
+use std::io::Write;
+use std::path::Path;
 
 /// Asks an agent or a person to work through a workbook.
 pub trait AgentRunner {
@@ -67,11 +71,17 @@ pub struct Settings {
     pub local_paths: Vec<String>,
 }
 
+struct ReuseFrom {
+    source: Box<dyn WorkbookReader>,
+    report: RefCell<Box<dyn Write>>,
+}
+
 pub struct ManualEvaluator {
     store: Box<dyn WorkbookStore>,
     runner: Box<dyn AgentRunner>,
     source: Box<dyn SourceLines>,
     settings: Settings,
+    reuse: Option<ReuseFrom>,
 }
 
 impl ManualEvaluator {
@@ -86,7 +96,23 @@ impl ManualEvaluator {
             runner,
             source,
             settings,
+            reuse: None,
         }
+    }
+
+    /// Reuses still-valid answers from an older workbook (read-only) when
+    /// creating a fresh workbook, writing a summary of copied and dropped
+    /// answers (with drop reasons) to `report`.
+    pub fn with_reuse(
+        mut self,
+        source: Box<dyn WorkbookReader>,
+        report: Box<dyn Write>,
+    ) -> ManualEvaluator {
+        self.reuse = Some(ReuseFrom {
+            source,
+            report: RefCell::new(report),
+        });
+        self
     }
 
     fn prompt(&self) -> String {
@@ -108,7 +134,13 @@ impl GraphEvaluator for ManualEvaluator {
         };
         let workbook = workbook::present(graph, &presentation);
         let location = self.store.location();
-        if let Some(existing) = self.store.load_workbook().map_err(store_failed)? {
+        let existing = self.store.load_workbook().map_err(store_failed)?;
+        let mut extra_local_paths = self.settings.local_paths.clone();
+        if let Some(reuse) = &self.reuse {
+            extra_local_paths.push(reuse.source.location());
+        }
+        let instructions = commands::instructions(&self.settings.command, &workbook);
+        if let Some(existing) = existing {
             if existing.graph != workbook.graph {
                 return Err(failed(format!(
                     "the workbook at {location} belongs to graph {}, not {}; move it aside or choose another location",
@@ -122,11 +154,75 @@ impl GraphEvaluator for ManualEvaluator {
                     plan_text(workbook.fixed_clusters.as_deref())
                 )));
             }
+            self.store
+                .save_workbook(&workbook, &instructions)
+                .map_err(store_failed)?;
+            if let Some(reuse) = &self.reuse {
+                write_report(
+                    &reuse.report,
+                    &format!(
+                        "Resuming existing workbook at {location}; keeping its answers rather than copying from {}.",
+                        reuse.source.location()
+                    ),
+                )?;
+            }
+        } else if let Some(reuse) = &self.reuse {
+            let old_location = reuse.source.location();
+            if same_location(&location, &old_location) {
+                return Err(failed(format!(
+                    "--reuse-answers must point to a different directory than --workbook ({location})"
+                )));
+            }
+            let old_workbook = reuse
+                .source
+                .load_workbook()
+                .map_err(store_failed)?
+                .ok_or_else(|| {
+                    failed(format!(
+                        "there is no workbook to reuse answers from at {old_location}"
+                    ))
+                })?;
+            let old_answers = reuse.source.load_answers().map_err(store_failed)?;
+            let old_submitted = reuse.source.submitted().map_err(store_failed)?;
+            self.store
+                .save_workbook(&workbook, &instructions)
+                .map_err(store_failed)?;
+            let local_paths = commands::effective_local_paths(&location, &extra_local_paths);
+            let carried = reuse::carry_over(&workbook, &old_answers, &local_paths);
+            for (piece, piece_answers) in &carried.answers {
+                self.store
+                    .save_answers(piece, piece_answers)
+                    .map_err(store_failed)?;
+            }
+            let mut lines = vec![format!(
+                "Reused answers from {old_location}: {} copied, {} dropped.",
+                carried.copied,
+                carried.dropped.len()
+            )];
+            for dropped in &carried.dropped {
+                lines.push(format!(
+                    "  Dropped {}: {}",
+                    commands::subject_text(&dropped.subject),
+                    dropped.reasons.join("; ")
+                ));
+            }
+            let review =
+                checking::review_with_local_paths(&workbook, &carried.answers, &local_paths);
+            let can_auto_submit = old_submitted
+                && carried.dropped.is_empty()
+                && review.problems.is_empty()
+                && (reuse::all_done(&workbook, &carried.answers)
+                    || reuse::same_questions(&old_workbook, &workbook));
+            if can_auto_submit {
+                self.store.set_submitted(true).map_err(store_failed)?;
+                lines.push("All answers reused; no agent run needed.".into());
+            }
+            write_report(&reuse.report, &lines.join("\n"))?;
+        } else {
+            self.store
+                .save_workbook(&workbook, &instructions)
+                .map_err(store_failed)?;
         }
-        let instructions = commands::instructions(&self.settings.command, &workbook);
-        self.store
-            .save_workbook(&workbook, &instructions)
-            .map_err(store_failed)?;
         if !self.store.submitted().map_err(store_failed)? {
             let task = AgentTask {
                 location: location.clone(),
@@ -143,7 +239,7 @@ impl GraphEvaluator for ManualEvaluator {
             )));
         }
         let answers = self.store.load_answers().map_err(store_failed)?;
-        let local_paths = commands::effective_local_paths(&location, &self.settings.local_paths);
+        let local_paths = commands::effective_local_paths(&location, &extra_local_paths);
         match checking::assemble_with_local_paths(&workbook, &answers, &local_paths) {
             Ok(assembled) => Ok(assembled.evaluation),
             Err(problems) => Err(failed(format!(
@@ -152,6 +248,23 @@ impl GraphEvaluator for ManualEvaluator {
             ))),
         }
     }
+}
+
+fn write_report(report: &RefCell<Box<dyn Write>>, text: &str) -> Result<(), EvaluationError> {
+    let mut out = report.borrow_mut();
+    writeln!(out, "{text}")
+        .and_then(|()| out.flush())
+        .map_err(|error| failed(format!("could not write the reuse report: {error}")))
+}
+
+fn same_location(a: &str, b: &str) -> bool {
+    if Path::new(a) == Path::new(b) {
+        return true;
+    }
+    matches!(
+        (std::fs::canonicalize(a), std::fs::canonicalize(b)),
+        (Ok(ca), Ok(cb)) if ca == cb
+    )
 }
 
 /// A workbook's layer plan, for people to read.

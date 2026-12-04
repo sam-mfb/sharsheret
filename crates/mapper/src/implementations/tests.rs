@@ -75,3 +75,42 @@ fn an_invalid_fixed_layer_list_is_refused_before_any_evaluator_is_built() {
         );
     }
 }
+
+#[test]
+fn reuse_answers_rejects_same_directory_and_missing_workbook() {
+    let installed = Installed {
+        anthropic_api_key: None,
+        local_paths: vec![],
+    };
+    let same = EvaluatorChoice::Manual {
+        workbook: "/tmp/same-wb".into(),
+        agent: Agent::None,
+        reuse_answers: Some("/tmp/same-wb".into()),
+    };
+    let Err(error) = installed.evaluator(&same, &selection(), &LayerPlan::Proposed) else {
+        panic!("same directory must be refused")
+    };
+    assert!(
+        error
+            .0
+            .contains("--reuse-answers must point to a different directory"),
+        "{}",
+        error.0
+    );
+
+    let missing = EvaluatorChoice::Manual {
+        workbook: "/tmp/fresh-wb".into(),
+        agent: Agent::None,
+        reuse_answers: Some("/tmp/no-such-old-wb-xyz".into()),
+    };
+    let Err(error) = installed.evaluator(&missing, &selection(), &LayerPlan::Proposed) else {
+        panic!("missing old workbook must be refused")
+    };
+    assert!(
+        error
+            .0
+            .contains("there is no workbook to reuse answers from"),
+        "{}",
+        error.0
+    );
+}

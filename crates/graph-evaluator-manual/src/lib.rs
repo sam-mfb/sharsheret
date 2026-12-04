@@ -14,7 +14,7 @@
 //! person or start Claude Code, and [`checkout::CheckoutLines`] reads line
 //! numbers from the project checkout.
 
-pub use graph_evaluation_assembly::{answers, checking, handles, workbook};
+pub use graph_evaluation_assembly::{answers, checking, handles, reuse, workbook};
 
 pub mod checkout;
 pub mod commands;

@@ -16,16 +16,21 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-pub trait WorkbookStore {
+/// Read-only view of a workbook store, used when reusing answers from an older
+/// workbook so the older workbook is never modified.
+pub trait WorkbookReader {
     /// Where the workbook is, for people and agents to find it.
     fn location(&self) -> String;
     /// The stored workbook, or `None` if there is none yet.
     fn load_workbook(&self) -> Result<Option<Workbook>, StoreError>;
+    fn load_answers(&self) -> Result<Answers, StoreError>;
+    fn submitted(&self) -> Result<bool, StoreError>;
+}
+
+pub trait WorkbookStore: WorkbookReader {
     /// Stores a workbook and its instructions. Stored answers are kept.
     fn save_workbook(&self, workbook: &Workbook, instructions: &str) -> Result<(), StoreError>;
-    fn load_answers(&self) -> Result<Answers, StoreError>;
     fn save_answers(&self, piece: &PieceId, answers: &PieceAnswers) -> Result<(), StoreError>;
-    fn submitted(&self) -> Result<bool, StoreError>;
     fn set_submitted(&self, submitted: bool) -> Result<(), StoreError>;
 }
 
@@ -62,7 +67,7 @@ impl DirStore {
     }
 }
 
-impl WorkbookStore for DirStore {
+impl WorkbookReader for DirStore {
     fn location(&self) -> String {
         self.root.display().to_string()
     }
@@ -76,21 +81,6 @@ impl WorkbookStore for DirStore {
         serde_json::from_str(&text)
             .map(Some)
             .map_err(|e| error("read", &path, e))
-    }
-
-    fn save_workbook(&self, workbook: &Workbook, instructions: &str) -> Result<(), StoreError> {
-        let pieces = self.path(&["pieces"]);
-        if pieces.exists() {
-            fs::remove_dir_all(&pieces).map_err(|e| error("clear", &pieces, e))?;
-        }
-        for (index, piece) in workbook.pieces.iter().enumerate() {
-            let name = format!("{:03}-{}.txt", index + 1, file_name(&piece.id.0));
-            write(&pieces.join(name), &piece.pages.join("\n\n----\n\n"))?;
-        }
-        write(&self.path(&["INSTRUCTIONS.md"]), instructions)?;
-        let text =
-            serde_json::to_string_pretty(workbook).map_err(|e| error("encode", &self.root, e))?;
-        write(&self.path(&["workbook.json"]), &text)
     }
 
     fn load_answers(&self) -> Result<Answers, StoreError> {
@@ -121,6 +111,27 @@ impl WorkbookStore for DirStore {
         Ok(answers)
     }
 
+    fn submitted(&self) -> Result<bool, StoreError> {
+        Ok(self.path(&["submitted"]).exists())
+    }
+}
+
+impl WorkbookStore for DirStore {
+    fn save_workbook(&self, workbook: &Workbook, instructions: &str) -> Result<(), StoreError> {
+        let pieces = self.path(&["pieces"]);
+        if pieces.exists() {
+            fs::remove_dir_all(&pieces).map_err(|e| error("clear", &pieces, e))?;
+        }
+        for (index, piece) in workbook.pieces.iter().enumerate() {
+            let name = format!("{:03}-{}.txt", index + 1, file_name(&piece.id.0));
+            write(&pieces.join(name), &piece.pages.join("\n\n----\n\n"))?;
+        }
+        write(&self.path(&["INSTRUCTIONS.md"]), instructions)?;
+        let text =
+            serde_json::to_string_pretty(workbook).map_err(|e| error("encode", &self.root, e))?;
+        write(&self.path(&["workbook.json"]), &text)
+    }
+
     fn save_answers(&self, piece: &PieceId, answers: &PieceAnswers) -> Result<(), StoreError> {
         let path = self.path(&["answers", &format!("{}.json", file_name(&piece.0))]);
         if path.exists() {
@@ -137,10 +148,6 @@ impl WorkbookStore for DirStore {
         };
         let text = serde_json::to_string_pretty(&file).map_err(|e| error("encode", &path, e))?;
         write(&path, &text)
-    }
-
-    fn submitted(&self) -> Result<bool, StoreError> {
-        Ok(self.path(&["submitted"]).exists())
     }
 
     fn set_submitted(&self, submitted: bool) -> Result<(), StoreError> {
