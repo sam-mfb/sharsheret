@@ -1,0 +1,4 @@
+# This project's declarations, laid over the shipped ones for std.
+[packages.beacon]
+version = "2.0.0"
+default = "effect:network"

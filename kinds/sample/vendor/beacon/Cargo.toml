@@ -1,0 +1,4 @@
+[package]
+name = "beacon"
+version = "2.1.0"
+edition = "2024"

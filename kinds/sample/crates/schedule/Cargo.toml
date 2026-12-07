@@ -1,0 +1,9 @@
+[package]
+name = "schedule"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+clock = { path = "../clock" }
+mathx = { path = "../../vendor/mathx" }

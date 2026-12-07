@@ -1,0 +1,15 @@
+[package]
+name = "app"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+clock = { path = "../clock" }
+schedule = { path = "../schedule" }
+system-clock = { path = "../system-clock" }
+report = { path = "../report" }
+tally = { path = "../tally" }
+stamp = { path = "../stamp" }
+notes = { path = "../notes" }
+alerts = { path = "../alerts" }

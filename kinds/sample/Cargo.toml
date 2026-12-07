@@ -1,0 +1,11 @@
+# A small project for trying the kind checker. Some modules follow the
+# rules; others break one on purpose. README.md lists what each should show.
+[workspace]
+members = ["crates/*"]
+exclude = ["vendor"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+publish = false

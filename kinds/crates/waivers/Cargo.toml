@@ -1,0 +1,10 @@
+[package]
+name = "waivers"
+description = "The language-independent grammar of the checker's inline waivers"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+thiserror.workspace = true

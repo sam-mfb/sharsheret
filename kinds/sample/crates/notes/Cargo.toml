@@ -1,0 +1,9 @@
+[package]
+name = "notes"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+schedule = { path = "../schedule" }
+clock = { path = "../clock" }

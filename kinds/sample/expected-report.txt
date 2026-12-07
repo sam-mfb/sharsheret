@@ -1,0 +1,33 @@
+Modules
+  alerts        effect       performs 1, waived 0, reaches 0, undetermined 0
+  app           composition  performs 1, waived 0, reaches 3, undetermined 0  (code looks like effect)
+  clock         contract     performs 0, waived 0, reaches 0, undetermined 0
+  notes         unlabeled    performs 1, waived 0, reaches 0, undetermined 0  (code looks like effect)
+  report        logic        performs 1, waived 0, reaches 0, undetermined 0  (code looks like effect)
+  schedule      logic        performs 0, waived 0, reaches 0, undetermined 1
+  stamp         logic        performs 0, waived 0, reaches 1, undetermined 0  (code looks like composition)
+  system-clock  effect       performs 1, waived 0, reaches 0, undetermined 0
+  tally         logic        performs 1, waived 2, reaches 0, undetermined 0  (code looks like effect)
+
+Findings
+  warning    declarations.toml declares beacon 2.0.0, but the build uses 2.1.0 [declaration-version]
+  violation  app is composition but performs an effect (io): std::fs::write [performs-effect]
+             at crates/app/src/main.rs:13:13
+  warning    notes has no label file; its code looks like effect [label]
+  violation  report is logic but performs an effect (io): std::io::stdio::_print [performs-effect]
+             at crates/report/src/lib.rs:5:5
+  warning    schedule calls mathx, which no declaration classifies [undetermined]
+             at crates/schedule/src/lib.rs:16:5
+  violation  stamp is logic but depends on system-clock (effect); only composition may depend on effect or composition modules [dependency]
+  violation  stamp is logic but calls system_clock::SystemClock::now in system-clock, which reaches an effect: std::time::SystemTime::now [reaches-effect]
+             at crates/stamp/src/lib.rs:8:30
+  violation  tally is logic but performs an effect (panic): core::option::Option::unwrap [performs-effect]
+             at crates/tally/src/lib.rs:15:6
+  violation  tally has a waiver that covers no code; put it directly before an item [waiver]
+             at crates/tally/src/lib.rs:19:5
+  violation  tally has a malformed waiver: not a waiver: expected `sst-allow(<rule>): <reason>` [waiver]
+             at crates/tally/src/lib.rs:29:1
+  warning    tally has an effect waiver that approves nothing [unused-waiver]
+             at crates/tally/src/lib.rs:24:1
+
+7 violations, 4 warnings, 0 notes. Declarations: declarations.toml, shipped rust-std.toml

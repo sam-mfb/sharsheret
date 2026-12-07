@@ -1,0 +1,10 @@
+[package]
+name = "kind-facts"
+description = "What the kind checker needs to know about a project's code"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+thiserror.workspace = true

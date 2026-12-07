@@ -1,0 +1,9 @@
+[package]
+name = "stamp"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+system-clock = { path = "../system-clock" }
+clock = { path = "../clock" }

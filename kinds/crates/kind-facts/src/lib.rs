@@ -1,0 +1,157 @@
+//! The facts about a project's code that a kind check needs, in a form that
+//! does not depend on the language. A language implementation of
+//! [`FactGatherer`] produces them.
+//!
+//! A module is a unit the project treats as self-contained, such as a Cargo
+//! package. A function is any body of code that makes calls; a closure's
+//! calls belong to the function that contains it. Each call says where it
+//! goes: into project code, into an outside package, or to code the caller
+//! was given (an injected dependency, reached through a generic parameter,
+//! an interface value or a function value). The facts do not judge whether a
+//! call is an effect; that is decided by declarations.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
+/// Builds the facts for the project at a root directory.
+pub trait FactGatherer {
+    fn gather(&self, root: &Path) -> Result<ProjectFacts, GatherError>;
+}
+
+/// Failure to obtain facts at all, as opposed to a gap in them.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{message}")]
+pub struct GatherError {
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ProjectFacts {
+    pub modules: BTreeMap<ModuleName, Module>,
+    /// Every call made from project code, in no particular order.
+    pub calls: Vec<Call>,
+    /// Comments addressed to the checker, with the code each one covers.
+    pub directives: Vec<Directive>,
+    /// The version of each outside package the build uses, by the name its
+    /// calls give as their package. Several versions are joined with ", ".
+    pub package_versions: BTreeMap<String, String>,
+    /// Places where the facts are known to be incomplete.
+    pub gaps: Vec<Gap>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ModuleName(pub String);
+
+impl std::fmt::Display for ModuleName {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Module {
+    /// The module's directory, relative to the project root. Its label file
+    /// lives here.
+    pub dir: String,
+    /// The project modules this one declares it depends on.
+    pub dependencies: BTreeSet<ModuleName>,
+}
+
+/// A function in project code. `path` identifies it within its module.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct FunctionId {
+    pub module: ModuleName,
+    pub path: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Call {
+    pub caller: FunctionId,
+    /// The caller's name, for people to read.
+    pub caller_name: String,
+    pub target: CallTarget,
+    pub at: Span,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CallTarget {
+    /// A function in project code, possibly in the caller's own module.
+    Project { function: FunctionId, name: String },
+    /// An operation in a package outside the project. `path` is the
+    /// operation's name from the package root, segments joined by `::`,
+    /// with no type arguments.
+    External { package: String, path: String },
+    /// Code the caller was given rather than chose: a method of a generic
+    /// parameter or interface value, or a function value.
+    Injected,
+    /// A call across a foreign function interface.
+    Foreign { path: String },
+}
+
+/// A comment addressed to the checker. `text` is the comment's content
+/// without the language's comment markers. `covers` is the code it applies
+/// to, or `None` when it is not placed where it can apply to anything.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Directive {
+    pub module: ModuleName,
+    pub text: String,
+    pub at: Span,
+    pub covers: Option<Span>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Gap {
+    pub module: Option<ModuleName>,
+    pub reason: String,
+    pub at: Option<Span>,
+}
+
+/// A place in a source file. `file` is relative to the project root; `lo`
+/// and `hi` are a half-open range of byte offsets; `line` and `column` give
+/// the start, counting from 1.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Span {
+    pub file: String,
+    pub lo: usize,
+    pub hi: usize,
+    pub line: usize,
+    pub column: usize,
+}
+
+impl Span {
+    /// Whether `other` lies entirely within this span.
+    pub fn contains(&self, other: &Span) -> bool {
+        self.file == other.file && self.lo <= other.lo && other.hi <= self.hi
+    }
+}
+
+impl std::fmt::Display for Span {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}:{}:{}", self.file, self.line, self.column)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn span(file: &str, lo: usize, hi: usize) -> Span {
+        Span {
+            file: file.into(),
+            lo,
+            hi,
+            line: 1,
+            column: 1,
+        }
+    }
+
+    #[test]
+    fn a_span_contains_spans_inside_it_in_the_same_file() {
+        let outer = span("a.rs", 10, 50);
+        assert!(outer.contains(&span("a.rs", 10, 50)));
+        assert!(outer.contains(&span("a.rs", 20, 30)));
+        assert!(!outer.contains(&span("a.rs", 5, 30)));
+        assert!(!outer.contains(&span("a.rs", 20, 51)));
+        assert!(!outer.contains(&span("b.rs", 20, 30)));
+    }
+}

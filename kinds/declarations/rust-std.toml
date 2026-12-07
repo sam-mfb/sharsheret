@@ -1,0 +1,62 @@
+# Effects of the Rust toolchain's own crates, for the kind checker.
+#
+# Paths are where an item is defined, not where it is re-exported: println!
+# calls std::io::stdio::_print. A path covers everything under it.
+#
+# Policy choices, which a project can override in its own declarations:
+# - Explicit panics are effects (category "panic"): panic!, unreachable!,
+#   todo!, assert! failures, and unwrap and expect on Option and Result.
+#   Implicit panics, such as from indexing or overflow, are not calls and
+#   are not counted.
+# - std::io counts as io as a whole, so Read and Write on in-memory buffers
+#   such as Vec<u8> are counted too. The analysis sees the trait method, not
+#   the buffer.
+# - HashMap's random seed is not counted as randomness.
+
+[packages.core]
+version = "toolchain"
+default = "pure"
+[packages.core.paths]
+"core::panicking" = "effect:panic"
+"core::option::Option::unwrap" = "effect:panic"
+"core::option::Option::expect" = "effect:panic"
+"core::option::unwrap_failed" = "effect:panic"
+"core::option::expect_failed" = "effect:panic"
+"core::result::Result::unwrap" = "effect:panic"
+"core::result::Result::expect" = "effect:panic"
+"core::result::Result::unwrap_err" = "effect:panic"
+"core::result::Result::expect_err" = "effect:panic"
+"core::result::unwrap_failed" = "effect:panic"
+
+[packages.alloc]
+version = "toolchain"
+default = "pure"
+
+[packages.std]
+version = "toolchain"
+default = "pure"
+[packages.std.paths]
+"std::io" = "effect:io"
+"std::io::error" = "pure"
+"std::io::Error" = "pure"
+"std::io::ErrorKind" = "pure"
+"std::io::cursor" = "pure"
+"std::io::Cursor" = "pure"
+"std::fs" = "effect:io"
+"std::net" = "effect:network"
+"std::os" = "effect:io"
+"std::env" = "effect:environment"
+"std::process" = "effect:process"
+"std::process::ExitCode" = "pure"
+"std::process::ExitStatus" = "pure"
+"std::thread" = "effect:thread"
+"std::time::Instant::now" = "effect:clock"
+"std::time::SystemTime::now" = "effect:clock"
+"std::time::Instant::elapsed" = "effect:clock"
+"std::time::SystemTime::elapsed" = "effect:clock"
+"std::panicking" = "effect:panic"
+"std::rt" = "effect:panic"
+
+[packages.proc_macro]
+version = "toolchain"
+default = "pure"

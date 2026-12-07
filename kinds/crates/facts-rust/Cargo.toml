@@ -1,0 +1,12 @@
+[package]
+name = "facts-rust"
+description = "Gathers the kind checker's facts for a Cargo workspace"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+kind-facts.workspace = true
+facts-rust-records.workspace = true
+serde_json.workspace = true

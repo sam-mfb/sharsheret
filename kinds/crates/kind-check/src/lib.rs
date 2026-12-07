@@ -1,0 +1,490 @@
+//! Checks each module's declared kind against what its code does.
+//!
+//! An effect is a call to an outside operation the declarations classify as
+//! an effect, or a foreign call. A module **performs** an effect when its own
+//! code makes such a call. It **reaches** one when it calls a function in
+//! another project module that performs or reaches one, by a call the
+//! caller chose. A call to injected code, such as a method of a generic
+//! parameter, reaches nothing: the effect belongs to whoever supplied it.
+//!
+//! The rules, by declared kind:
+//!
+//! - logic and contract: perform no effect and reach none.
+//! - composition: perform no effect; reaching effects is its job.
+//! - effect: perform at least one effect.
+//! - every kind but composition: depend on no effect or composition module.
+//!
+//! A waiver for `effect` approves an effect site inside the code it covers,
+//! in a module whose kind forbids it. A waived site does not count as
+//! performed, so it does not make callers reach an effect either. A waiver
+//! that approves nothing is reported. A label may also approve dependencies
+//! the last rule forbids.
+//!
+//! Calls into outside packages that no declaration classifies are
+//! undetermined. They are reported, never assumed pure or effectful.
+//!
+//! The check also infers a kind from the code alone: effect if the module
+//! performs an effect; composition if it reaches one or depends on an effect
+//! or composition module; logic otherwise. Contracts are not yet told apart
+//! from logic.
+
+mod render;
+#[cfg(test)]
+mod tests;
+
+use effect_declarations::{Classification, Declarations};
+use kind_facts::{CallTarget, FunctionId, ModuleName, ProjectFacts, Span};
+use module_label::{Kind, ModuleLabel};
+use std::collections::{BTreeMap, BTreeSet};
+use waivers::Rule;
+
+/// What a module's label file said.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LabelState {
+    Labeled(ModuleLabel),
+    Missing,
+    Invalid(String),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Severity {
+    /// The code contradicts the module's label or the rules.
+    Violation,
+    /// Something to look at that is not a contradiction.
+    Warning,
+    /// Information, such as an approved exception or a gap in the facts.
+    Note,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Finding {
+    pub severity: Severity,
+    pub module: Option<ModuleName>,
+    /// A short name for the rule, such as `performs-effect`.
+    pub rule: &'static str,
+    pub message: String,
+    /// The first place the finding applies, in source order.
+    pub at: Option<Span>,
+    /// How many more places it applies to.
+    pub more: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModuleSummary {
+    pub declared: Option<Kind>,
+    pub inferred: Kind,
+    /// Effect sites performed and not waived.
+    pub performs: usize,
+    pub waived: usize,
+    /// Calls into other modules that reach an effect.
+    pub reaches: usize,
+    /// Calls into outside operations no declaration classifies.
+    pub undetermined: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Report {
+    pub modules: BTreeMap<ModuleName, ModuleSummary>,
+    pub findings: Vec<Finding>,
+    /// The declaration files used, uppermost first.
+    pub declaration_sources: Vec<String>,
+}
+
+impl Report {
+    pub fn count(&self, severity: Severity) -> usize {
+        self.findings
+            .iter()
+            .filter(|f| f.severity == severity)
+            .count()
+    }
+}
+
+struct ActiveWaiver {
+    module: ModuleName,
+    rule: Rule,
+    covers: Span,
+    at: Span,
+    used: bool,
+}
+
+/// An effect site in project code.
+struct EffectSite {
+    caller: FunctionId,
+    operation: String,
+    category: String,
+    at: Span,
+    waived: bool,
+}
+
+pub fn check(
+    facts: &ProjectFacts,
+    labels: &BTreeMap<ModuleName, LabelState>,
+    declarations: &Declarations,
+) -> Report {
+    let mut findings = Vec::new();
+    let kind_of = |module: &ModuleName| match labels.get(module) {
+        Some(LabelState::Labeled(label)) => Some(label.kind),
+        _ => None,
+    };
+
+    let mut active = read_directives(facts, &mut findings);
+
+    // Classify every call.
+    let mut sites = Vec::new();
+    let mut undetermined: BTreeMap<(ModuleName, String), Vec<Span>> = BTreeMap::new();
+    let mut edges: Vec<(&FunctionId, &FunctionId, &str, &Span)> = Vec::new();
+    for call in &facts.calls {
+        let module = &call.caller.module;
+        let (operation, category) = match &call.target {
+            CallTarget::Project { function, name } => {
+                edges.push((&call.caller, function, name, &call.at));
+                continue;
+            }
+            CallTarget::Injected => continue,
+            CallTarget::Foreign { path } => (path.clone(), "foreign".to_string()),
+            CallTarget::External { package, path } => {
+                match declarations.classify(package, path).classification {
+                    Classification::Pure => continue,
+                    Classification::Undetermined => {
+                        undetermined
+                            .entry((module.clone(), package.clone()))
+                            .or_default()
+                            .push(call.at.clone());
+                        continue;
+                    }
+                    Classification::Effect(category) => (path.clone(), category),
+                }
+            }
+        };
+        // Waivers matter only where the module's kind forbids the effect.
+        let waived = kind_of(module) != Some(Kind::Effect)
+            && active
+                .iter_mut()
+                .find(|w| {
+                    w.rule == Rule::Effect && &w.module == module && w.covers.contains(&call.at)
+                })
+                .map(|w| w.used = true)
+                .is_some();
+        sites.push(EffectSite {
+            caller: call.caller.clone(),
+            operation,
+            category,
+            at: call.at.clone(),
+            waived,
+        });
+    }
+
+    // Which functions reach an unwaived effect, with one effect as witness.
+    let mut witness: BTreeMap<&FunctionId, String> = BTreeMap::new();
+    for site in sites.iter().filter(|s| !s.waived) {
+        witness
+            .entry(&site.caller)
+            .or_insert_with(|| site.operation.clone());
+    }
+    edges.sort();
+    loop {
+        let mut changed = false;
+        for (caller, callee, _, _) in &edges {
+            if !witness.contains_key(caller)
+                && let Some(effect) = witness.get(callee).cloned()
+            {
+                witness.insert(caller, effect);
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+
+    let mut modules = BTreeMap::new();
+    for (name, module) in &facts.modules {
+        let declared = kind_of(name);
+        let own: Vec<&EffectSite> = sites.iter().filter(|s| &s.caller.module == name).collect();
+        let performed: Vec<&EffectSite> = own.iter().copied().filter(|s| !s.waived).collect();
+        let reaches: Vec<_> = edges
+            .iter()
+            .filter(|(caller, callee, _, _)| {
+                &caller.module == name && &callee.module != name && witness.contains_key(callee)
+            })
+            .collect();
+        let undetermined_here: Vec<(&String, &Vec<Span>)> = undetermined
+            .iter()
+            .filter(|((module, _), _)| module == name)
+            .map(|((_, package), spans)| (package, spans))
+            .collect();
+        let undetermined_count = undetermined_here.iter().map(|(_, s)| s.len()).sum();
+        let forbidden_dependencies: Vec<&ModuleName> = module
+            .dependencies
+            .iter()
+            .filter(|d| matches!(kind_of(d), Some(Kind::Effect | Kind::Composition)))
+            .collect();
+
+        let inferred = if !performed.is_empty() {
+            Kind::Effect
+        } else if !reaches.is_empty() || !forbidden_dependencies.is_empty() {
+            Kind::Composition
+        } else {
+            Kind::Logic
+        };
+        modules.insert(
+            name.clone(),
+            ModuleSummary {
+                declared,
+                inferred,
+                performs: performed.len(),
+                waived: own.len() - performed.len(),
+                reaches: reaches.len(),
+                undetermined: undetermined_count,
+            },
+        );
+
+        let mut add = |severity, rule, message: String, spans: Vec<&Span>| {
+            let mut spans = spans;
+            spans.sort();
+            findings.push(Finding {
+                severity,
+                module: Some(name.clone()),
+                rule,
+                message,
+                at: spans.first().map(|s| (*s).clone()),
+                more: spans.len().saturating_sub(1),
+            });
+        };
+
+        let label = match labels.get(name) {
+            Some(LabelState::Labeled(label)) => label,
+            Some(LabelState::Invalid(message)) => {
+                add(
+                    Severity::Violation,
+                    "label",
+                    format!("its label file cannot be read: {message}"),
+                    vec![],
+                );
+                continue;
+            }
+            Some(LabelState::Missing) | None => {
+                add(
+                    Severity::Warning,
+                    "label",
+                    format!("has no label file; its code looks like {inferred}"),
+                    vec![],
+                );
+                continue;
+            }
+        };
+        let kind = label.kind;
+
+        // Effects performed where the kind forbids them, one finding per operation.
+        if kind != Kind::Effect {
+            for ((category, operation), spans) in group(
+                performed
+                    .iter()
+                    .map(|s| ((s.category.clone(), s.operation.clone()), &s.at)),
+            ) {
+                add(
+                    Severity::Violation,
+                    "performs-effect",
+                    format!("is {kind} but performs an effect ({category}): {operation}"),
+                    spans,
+                );
+            }
+        }
+        // Effects reached where the kind forbids them, one finding per callee.
+        if matches!(kind, Kind::Logic | Kind::Contract) {
+            for ((through, callee, effect), spans) in
+                group(reaches.iter().map(|(_, callee, n, at)| {
+                    (
+                        (
+                            callee.module.clone(),
+                            n.to_string(),
+                            witness[callee].clone(),
+                        ),
+                        *at,
+                    )
+                }))
+            {
+                add(
+                    Severity::Violation,
+                    "reaches-effect",
+                    format!(
+                        "is {kind} but calls {callee} in {through}, which reaches an effect: {effect}"
+                    ),
+                    spans,
+                );
+            }
+        }
+        if kind == Kind::Effect && own.is_empty() {
+            if undetermined_count > 0 {
+                add(
+                    Severity::Warning,
+                    "performs-no-effect",
+                    format!(
+                        "is effect but performs no declared effect; {undetermined_count} calls into undeclared packages might"
+                    ),
+                    vec![],
+                );
+            } else {
+                add(
+                    Severity::Violation,
+                    "performs-no-effect",
+                    "is effect but performs no effect".to_string(),
+                    vec![],
+                );
+            }
+        }
+        // Undetermined calls matter where effects are forbidden or required.
+        if kind != Kind::Composition {
+            for (package, spans) in &undetermined_here {
+                add(
+                    Severity::Warning,
+                    "undetermined",
+                    format!("calls {package}, which no declaration classifies"),
+                    spans.iter().collect(),
+                );
+            }
+        }
+        // Rule 3.9: only composition depends on effect or composition modules.
+        if kind != Kind::Composition {
+            for dependency in &forbidden_dependencies {
+                let dependency_kind = kind_of(dependency).map(Kind::name).unwrap_or("?");
+                match label
+                    .allowed_dependencies
+                    .iter()
+                    .find(|a| a.module == dependency.0)
+                {
+                    Some(allowed) => add(
+                        Severity::Note,
+                        "dependency",
+                        format!(
+                            "depends on {dependency} ({dependency_kind}), allowed by its label: {}",
+                            allowed.reason
+                        ),
+                        vec![],
+                    ),
+                    None => add(
+                        Severity::Violation,
+                        "dependency",
+                        format!(
+                            "is {kind} but depends on {dependency} ({dependency_kind}); only composition may depend on effect or composition modules"
+                        ),
+                        vec![],
+                    ),
+                }
+            }
+        }
+        for allowed in &label.allowed_dependencies {
+            let needed = forbidden_dependencies.iter().any(|d| d.0 == allowed.module);
+            if !needed || kind == Kind::Composition {
+                add(
+                    Severity::Warning,
+                    "unused-allowance",
+                    format!(
+                        "its label allows a dependency on {} that needs no allowance",
+                        allowed.module
+                    ),
+                    vec![],
+                );
+            }
+        }
+    }
+
+    for waiver in active.iter().filter(|w| !w.used && w.rule == Rule::Effect) {
+        findings.push(Finding {
+            severity: Severity::Warning,
+            module: Some(waiver.module.clone()),
+            rule: "unused-waiver",
+            message: "has an effect waiver that approves nothing".to_string(),
+            at: Some(waiver.at.clone()),
+            more: 0,
+        });
+    }
+
+    check_versions(facts, declarations, &mut findings);
+    for gap in &facts.gaps {
+        findings.push(Finding {
+            severity: Severity::Note,
+            module: gap.module.clone(),
+            rule: "gap",
+            message: gap.reason.clone(),
+            at: gap.at.clone(),
+            more: 0,
+        });
+    }
+
+    findings.sort_by(|a, b| {
+        (&a.module, a.severity, a.rule, &a.at, &a.message)
+            .cmp(&(&b.module, b.severity, b.rule, &b.at, &b.message))
+    });
+    Report {
+        modules,
+        findings,
+        declaration_sources: declarations.sources(),
+    }
+}
+
+/// Reads the directives, reporting those that are not usable waivers.
+fn read_directives(facts: &ProjectFacts, findings: &mut Vec<Finding>) -> Vec<ActiveWaiver> {
+    let mut active = Vec::new();
+    for directive in &facts.directives {
+        let mut refuse = |message: String| {
+            findings.push(Finding {
+                severity: Severity::Violation,
+                module: Some(directive.module.clone()),
+                rule: "waiver",
+                message,
+                at: Some(directive.at.clone()),
+                more: 0,
+            })
+        };
+        match (waivers::parse(&directive.text), &directive.covers) {
+            (Err(error), _) => refuse(format!("has a malformed waiver: {error}")),
+            (Ok(_), None) => refuse(
+                "has a waiver that covers no code; put it directly before an item".to_string(),
+            ),
+            (Ok(waiver), Some(covers)) => active.push(ActiveWaiver {
+                module: directive.module.clone(),
+                rule: waiver.rule,
+                covers: covers.clone(),
+                at: directive.at.clone(),
+                used: false,
+            }),
+        }
+    }
+    active
+}
+
+/// Warns where a declaration describes a different version than the build uses.
+fn check_versions(facts: &ProjectFacts, declarations: &Declarations, findings: &mut Vec<Finding>) {
+    let mut seen = BTreeSet::new();
+    for declared in declarations.versions() {
+        // The uppermost declaration of a package is the one that speaks for it.
+        if !seen.insert(declared.package.clone()) || declared.version == "toolchain" {
+            continue;
+        }
+        if let Some(built) = facts.package_versions.get(&declared.package)
+            && built != &declared.version
+        {
+            findings.push(Finding {
+                severity: Severity::Warning,
+                module: None,
+                rule: "declaration-version",
+                message: format!(
+                    "{} declares {} {}, but the build uses {built}",
+                    declared.source_label, declared.package, declared.version
+                ),
+                at: None,
+                more: 0,
+            });
+        }
+    }
+}
+
+/// Groups spans by key, keeping keys in order.
+fn group<'a, K: Ord>(items: impl Iterator<Item = (K, &'a Span)>) -> BTreeMap<K, Vec<&'a Span>> {
+    let mut groups: BTreeMap<K, Vec<&Span>> = BTreeMap::new();
+    for (key, span) in items {
+        groups.entry(key).or_default().push(span);
+    }
+    groups
+}

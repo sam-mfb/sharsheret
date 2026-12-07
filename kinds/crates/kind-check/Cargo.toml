@@ -1,0 +1,13 @@
+[package]
+name = "kind-check"
+description = "Checks each module's declared kind against what its code does"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+kind-facts.workspace = true
+effect-declarations.workspace = true
+module-label.workspace = true
+waivers.workspace = true

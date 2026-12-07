@@ -1,0 +1,553 @@
+use super::*;
+use kind_facts::{Call, Directive, Gap, Module};
+use module_label::AllowedDependency;
+
+const DECLARATIONS: &str = r#"
+[packages.std]
+version = "toolchain"
+default = "pure"
+[packages.std.paths]
+"std::fs" = "effect:io"
+"std::time::Instant::now" = "effect:clock"
+[packages.http]
+version = "1.0.0"
+default = "effect:network"
+"#;
+
+fn declarations() -> Declarations {
+    Declarations::parse(DECLARATIONS, "decl").unwrap()
+}
+
+fn m(name: &str) -> ModuleName {
+    ModuleName(name.into())
+}
+
+fn f(module: &str, path: &str) -> FunctionId {
+    FunctionId {
+        module: m(module),
+        path: path.into(),
+    }
+}
+
+fn at(file: &str, lo: usize) -> Span {
+    Span {
+        file: file.into(),
+        lo,
+        hi: lo + 5,
+        line: lo,
+        column: 1,
+    }
+}
+
+/// A project built up call by call.
+struct Project {
+    facts: ProjectFacts,
+    labels: BTreeMap<ModuleName, LabelState>,
+}
+
+impl Project {
+    fn new() -> Self {
+        Project {
+            facts: ProjectFacts::default(),
+            labels: BTreeMap::new(),
+        }
+    }
+
+    fn module(mut self, name: &str, kind: Option<Kind>, deps: &[&str]) -> Self {
+        self.facts.modules.insert(
+            m(name),
+            Module {
+                dir: name.into(),
+                dependencies: deps.iter().map(|d| m(d)).collect(),
+            },
+        );
+        let state = match kind {
+            Some(kind) => LabelState::Labeled(ModuleLabel {
+                kind,
+                allowed_dependencies: vec![],
+            }),
+            None => LabelState::Missing,
+        };
+        self.labels.insert(m(name), state);
+        self
+    }
+
+    fn allow(mut self, module: &str, dependency: &str) -> Self {
+        if let Some(LabelState::Labeled(label)) = self.labels.get_mut(&m(module)) {
+            label.allowed_dependencies.push(AllowedDependency {
+                module: dependency.into(),
+                reason: "because".into(),
+            });
+        }
+        self
+    }
+
+    fn call(mut self, caller: FunctionId, target: CallTarget, span: Span) -> Self {
+        self.facts.calls.push(Call {
+            caller_name: caller.path.clone(),
+            caller,
+            target,
+            at: span,
+        });
+        self
+    }
+
+    fn external(self, caller: FunctionId, package: &str, path: &str, span: Span) -> Self {
+        self.call(
+            caller,
+            CallTarget::External {
+                package: package.into(),
+                path: path.into(),
+            },
+            span,
+        )
+    }
+
+    fn project(self, caller: FunctionId, callee: FunctionId, span: Span) -> Self {
+        let name = callee.path.clone();
+        self.call(
+            caller,
+            CallTarget::Project {
+                function: callee,
+                name,
+            },
+            span,
+        )
+    }
+
+    fn waiver(mut self, module: &str, text: &str, at: Span, covers: Option<Span>) -> Self {
+        self.facts.directives.push(Directive {
+            module: m(module),
+            text: text.into(),
+            at,
+            covers,
+        });
+        self
+    }
+
+    fn check(&self) -> Report {
+        check(&self.facts, &self.labels, &declarations())
+    }
+}
+
+fn rules(report: &Report, module: &str) -> Vec<(Severity, &'static str)> {
+    report
+        .findings
+        .iter()
+        .filter(|f| f.module.as_ref().map(|n| n.0.as_str()) == Some(module))
+        .map(|f| (f.severity, f.rule))
+        .collect()
+}
+
+#[test]
+fn a_logic_module_with_only_pure_calls_passes() {
+    let report = Project::new()
+        .module("calc", Some(Kind::Logic), &[])
+        .external(
+            f("calc", "sum"),
+            "std",
+            "std::iter::Iterator::sum",
+            at("calc.rs", 1),
+        )
+        .check();
+    assert!(report.findings.is_empty());
+    assert_eq!(report.modules[&m("calc")].inferred, Kind::Logic);
+}
+
+#[test]
+fn a_logic_module_that_performs_an_effect_is_a_violation_per_operation() {
+    let report = Project::new()
+        .module("calc", Some(Kind::Logic), &[])
+        .external(f("calc", "a"), "std", "std::fs::read", at("calc.rs", 20))
+        .external(f("calc", "b"), "std", "std::fs::read", at("calc.rs", 10))
+        .external(
+            f("calc", "c"),
+            "std",
+            "std::time::Instant::now",
+            at("calc.rs", 30),
+        )
+        .check();
+    let performs: Vec<&Finding> = report
+        .findings
+        .iter()
+        .filter(|f| f.rule == "performs-effect")
+        .collect();
+    assert_eq!(performs.len(), 2);
+    let read = performs
+        .iter()
+        .find(|f| f.message.contains("std::fs::read"))
+        .unwrap();
+    assert_eq!(read.severity, Severity::Violation);
+    assert_eq!(
+        read.at,
+        Some(at("calc.rs", 10)),
+        "the first place in source order"
+    );
+    assert_eq!(read.more, 1);
+    assert_eq!(report.modules[&m("calc")].inferred, Kind::Effect);
+}
+
+#[test]
+fn foreign_calls_are_effects() {
+    let report = Project::new()
+        .module("calc", Some(Kind::Logic), &[])
+        .call(
+            f("calc", "a"),
+            CallTarget::Foreign {
+                path: "calc::ffi::strlen".into(),
+            },
+            at("calc.rs", 1),
+        )
+        .check();
+    assert_eq!(
+        rules(&report, "calc"),
+        vec![(Severity::Violation, "performs-effect")]
+    );
+    assert!(report.findings[0].message.contains("(foreign)"));
+}
+
+#[test]
+fn injected_calls_reach_nothing() {
+    let report = Project::new()
+        .module("schedule", Some(Kind::Logic), &[])
+        .call(f("schedule", "next"), CallTarget::Injected, at("s.rs", 1))
+        .check();
+    assert!(report.findings.is_empty());
+}
+
+#[test]
+fn reaching_an_effect_through_another_module_is_found_transitively() {
+    // calc -> helpers::a -> helpers::b -> clock (effect, performs)
+    let report = Project::new()
+        .module("calc", Some(Kind::Logic), &["helpers"])
+        .module("helpers", Some(Kind::Logic), &["clock"])
+        .module("clock", Some(Kind::Effect), &[])
+        .project(f("calc", "run"), f("helpers", "a"), at("calc.rs", 1))
+        .project(f("helpers", "a"), f("helpers", "b"), at("h.rs", 1))
+        .project(f("helpers", "b"), f("clock", "now"), at("h.rs", 9))
+        .external(
+            f("clock", "now"),
+            "std",
+            "std::time::Instant::now",
+            at("clock.rs", 1),
+        )
+        .check();
+    let calc = rules(&report, "calc");
+    assert_eq!(calc, vec![(Severity::Violation, "reaches-effect")]);
+    let finding = report
+        .findings
+        .iter()
+        .find(|f| f.rule == "reaches-effect" && f.module == Some(m("calc")))
+        .unwrap();
+    assert!(finding.message.contains("calls a in helpers"));
+    assert!(finding.message.contains("std::time::Instant::now"));
+    // helpers both reaches the effect and depends on an effect module.
+    assert_eq!(
+        rules(&report, "helpers"),
+        vec![
+            (Severity::Violation, "dependency"),
+            (Severity::Violation, "reaches-effect")
+        ]
+    );
+    assert!(rules(&report, "clock").is_empty());
+}
+
+#[test]
+fn composition_may_reach_effects_but_not_perform_them() {
+    let report = Project::new()
+        .module("app", Some(Kind::Composition), &["clock"])
+        .module("clock", Some(Kind::Effect), &[])
+        .project(f("app", "main"), f("clock", "now"), at("app.rs", 1))
+        .external(
+            f("clock", "now"),
+            "std",
+            "std::time::Instant::now",
+            at("clock.rs", 1),
+        )
+        .external(f("app", "main"), "std", "std::fs::write", at("app.rs", 5))
+        .check();
+    assert_eq!(
+        rules(&report, "app"),
+        vec![(Severity::Violation, "performs-effect")]
+    );
+    assert_eq!(report.modules[&m("app")].reaches, 1);
+}
+
+#[test]
+fn an_effect_module_must_perform_an_effect() {
+    let none = Project::new()
+        .module("clock", Some(Kind::Effect), &[])
+        .check();
+    assert_eq!(
+        rules(&none, "clock"),
+        vec![(Severity::Violation, "performs-no-effect")]
+    );
+
+    let unknown = Project::new()
+        .module("clock", Some(Kind::Effect), &[])
+        .external(
+            f("clock", "now"),
+            "chrono",
+            "chrono::Utc::now",
+            at("c.rs", 1),
+        )
+        .check();
+    assert_eq!(
+        rules(&unknown, "clock"),
+        vec![
+            (Severity::Warning, "performs-no-effect"),
+            (Severity::Warning, "undetermined")
+        ]
+    );
+}
+
+#[test]
+fn undeclared_packages_are_undetermined_and_grouped_by_package() {
+    let report = Project::new()
+        .module("calc", Some(Kind::Logic), &[])
+        .external(f("calc", "a"), "rand", "rand::random", at("c.rs", 5))
+        .external(f("calc", "b"), "rand", "rand::thread_rng", at("c.rs", 1))
+        .check();
+    assert_eq!(
+        rules(&report, "calc"),
+        vec![(Severity::Warning, "undetermined")]
+    );
+    assert_eq!(report.findings[0].more, 1);
+    assert_eq!(report.modules[&m("calc")].undetermined, 2);
+}
+
+#[test]
+fn a_waiver_approves_the_effects_it_covers_and_stops_them_spreading() {
+    let report = Project::new()
+        .module("calc", Some(Kind::Logic), &[])
+        .module("user", Some(Kind::Logic), &["calc"])
+        .external(f("calc", "a"), "std", "std::fs::read", at("c.rs", 12))
+        .external(f("calc", "b"), "std", "std::fs::read", at("c.rs", 40))
+        .waiver(
+            "calc",
+            "sst-allow(effect): reads a fixture",
+            at("c.rs", 0),
+            Some(Span {
+                file: "c.rs".into(),
+                lo: 10,
+                hi: 30,
+                line: 2,
+                column: 1,
+            }),
+        )
+        .project(f("user", "run"), f("calc", "a"), at("u.rs", 1))
+        .check();
+    // b's read is not covered.
+    let calc = rules(&report, "calc");
+    assert_eq!(calc, vec![(Severity::Violation, "performs-effect")]);
+    assert_eq!(report.findings[0].at, Some(at("c.rs", 40)));
+    assert_eq!(report.modules[&m("calc")].waived, 1);
+    // a's effect is waived, so calling a reaches nothing.
+    assert!(rules(&report, "user").is_empty());
+}
+
+#[test]
+fn a_waiver_applies_only_in_its_own_module() {
+    let report = Project::new()
+        .module("calc", Some(Kind::Logic), &[])
+        .external(f("calc", "a"), "std", "std::fs::read", at("c.rs", 12))
+        .waiver(
+            "other",
+            "sst-allow(effect): x",
+            at("c.rs", 0),
+            Some(Span {
+                file: "c.rs".into(),
+                lo: 0,
+                hi: 100,
+                line: 1,
+                column: 1,
+            }),
+        )
+        .check();
+    assert_eq!(
+        rules(&report, "calc"),
+        vec![(Severity::Violation, "performs-effect")]
+    );
+    assert_eq!(
+        rules(&report, "other"),
+        vec![(Severity::Warning, "unused-waiver")]
+    );
+}
+
+#[test]
+fn unusable_waivers_are_violations_and_idle_ones_warnings() {
+    let report = Project::new()
+        .module("clock", Some(Kind::Effect), &[])
+        .external(
+            f("clock", "now"),
+            "std",
+            "std::time::Instant::now",
+            at("c.rs", 12),
+        )
+        .waiver(
+            "clock",
+            "sst-allow(effect): not needed in an effect module",
+            at("c.rs", 0),
+            Some(at("c.rs", 10)),
+        )
+        .waiver(
+            "clock",
+            "sst-alow(effect): typo",
+            at("c.rs", 50),
+            Some(at("c.rs", 60)),
+        )
+        .waiver("clock", "sst-allow(effect): floating", at("c.rs", 70), None)
+        .check();
+    let mut found = rules(&report, "clock");
+    found.sort();
+    assert_eq!(
+        found,
+        vec![
+            (Severity::Violation, "waiver"),
+            (Severity::Violation, "waiver"),
+            (Severity::Warning, "unused-waiver"),
+        ]
+    );
+}
+
+#[test]
+fn only_composition_may_depend_on_effect_or_composition_modules() {
+    let report = Project::new()
+        .module("app", Some(Kind::Composition), &["clock", "sub"])
+        .module("sub", Some(Kind::Composition), &["clock"])
+        .module("calc", Some(Kind::Logic), &["clock", "sub", "shape"])
+        .module("shape", Some(Kind::Contract), &[])
+        .module("clock", Some(Kind::Effect), &["db"])
+        .module("db", Some(Kind::Effect), &[])
+        .external(
+            f("clock", "now"),
+            "std",
+            "std::time::Instant::now",
+            at("c.rs", 1),
+        )
+        .external(f("db", "q"), "std", "std::fs::read", at("d.rs", 1))
+        .check();
+    assert!(rules(&report, "app").is_empty());
+    assert!(rules(&report, "sub").is_empty());
+    assert_eq!(
+        rules(&report, "calc"),
+        vec![
+            (Severity::Violation, "dependency"),
+            (Severity::Violation, "dependency")
+        ]
+    );
+    assert_eq!(
+        rules(&report, "clock"),
+        vec![(Severity::Violation, "dependency")]
+    );
+}
+
+#[test]
+fn a_label_can_allow_a_forbidden_dependency_and_unneeded_allowances_are_reported() {
+    let report = Project::new()
+        .module("calc", Some(Kind::Logic), &["clock"])
+        .module("clock", Some(Kind::Effect), &[])
+        .allow("calc", "clock")
+        .allow("calc", "shape")
+        .external(
+            f("clock", "now"),
+            "std",
+            "std::time::Instant::now",
+            at("c.rs", 1),
+        )
+        .check();
+    assert_eq!(
+        rules(&report, "calc"),
+        vec![
+            (Severity::Warning, "unused-allowance"),
+            (Severity::Note, "dependency")
+        ]
+    );
+}
+
+#[test]
+fn unlabeled_and_invalid_labels_are_reported_with_the_inferred_kind() {
+    let mut project = Project::new()
+        .module("loose", None, &[])
+        .module("broken", None, &[])
+        .external(f("loose", "a"), "std", "std::fs::read", at("l.rs", 1));
+    project
+        .labels
+        .insert(m("broken"), LabelState::Invalid("bad kind".into()));
+    let report = project.check();
+    let loose = report
+        .findings
+        .iter()
+        .find(|f| f.module == Some(m("loose")))
+        .unwrap();
+    assert_eq!((loose.severity, loose.rule), (Severity::Warning, "label"));
+    assert!(loose.message.contains("looks like effect"));
+    assert_eq!(
+        rules(&report, "broken"),
+        vec![(Severity::Violation, "label")]
+    );
+}
+
+#[test]
+fn inferred_kind_is_composition_when_reaching_or_depending_on_effects() {
+    let report = Project::new()
+        .module("app", None, &["clock"])
+        .module("clock", Some(Kind::Effect), &[])
+        .external(
+            f("clock", "now"),
+            "std",
+            "std::time::Instant::now",
+            at("c.rs", 1),
+        )
+        .check();
+    assert_eq!(report.modules[&m("app")].inferred, Kind::Composition);
+}
+
+#[test]
+fn declaration_versions_are_compared_with_the_build() {
+    let mut project = Project::new();
+    project
+        .facts
+        .package_versions
+        .insert("http".into(), "1.2.0".into());
+    project
+        .facts
+        .package_versions
+        .insert("std".into(), "1.98.1".into());
+    let report = project.check();
+    assert_eq!(report.findings.len(), 1);
+    assert_eq!(report.findings[0].rule, "declaration-version");
+    assert!(
+        report.findings[0]
+            .message
+            .contains("declares http 1.0.0, but the build uses 1.2.0")
+    );
+}
+
+#[test]
+fn gaps_are_noted() {
+    let mut project = Project::new().module("calc", Some(Kind::Logic), &[]);
+    project.facts.gaps.push(Gap {
+        module: Some(m("calc")),
+        reason: "no body".into(),
+        at: None,
+    });
+    let report = project.check();
+    assert_eq!(rules(&report, "calc"), vec![(Severity::Note, "gap")]);
+}
+
+#[test]
+fn the_report_renders_modules_and_findings() {
+    let text = Project::new()
+        .module("calc", Some(Kind::Logic), &[])
+        .external(f("calc", "a"), "std", "std::fs::read", at("calc.rs", 3))
+        .check()
+        .render();
+    assert!(text.contains("calc  logic"));
+    assert!(text.contains("(code looks like effect)"));
+    assert!(text.contains(
+        "violation  calc is logic but performs an effect (io): std::fs::read [performs-effect]"
+    ));
+    assert!(text.contains("at calc.rs:3:1"));
+    assert!(text.contains("1 violations, 0 warnings, 0 notes. Declarations: decl"));
+}

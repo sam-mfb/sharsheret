@@ -1,0 +1,20 @@
+[package]
+name = "kinds"
+description = "The sst-kinds program: checks a project's modules against their declared kinds"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "sst-kinds"
+path = "src/main.rs"
+
+[dependencies]
+kind-facts.workspace = true
+effect-declarations.workspace = true
+module-label.workspace = true
+kind-check.workspace = true
+facts-rust.workspace = true
+project-files.workspace = true
+console.workspace = true
