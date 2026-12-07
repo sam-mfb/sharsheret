@@ -1,1 +1,2 @@
+concern = "Says which operations in outside packages are effects, from layered declarations."
 kind = "logic"

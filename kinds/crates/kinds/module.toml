@@ -1,1 +1,2 @@
+concern = "Checks a Rust project's modules against their declared kinds, from the command line."
 kind = "composition"

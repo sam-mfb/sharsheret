@@ -7,10 +7,12 @@
 //! helper program it builds. A package with no label file at or above it is
 //! a module of its own, unlabeled.
 //!
-//! The label states the kind its developer declares the module to be, and
-//! any dependencies the developer approves although the rules forbid them:
+//! The label states the module's concern, the kind its developer declares
+//! it to be, and any dependencies the developer approves although the rules
+//! forbid them. The concern is for people to read; nothing checks it.
 //!
 //! ```toml
+//! concern = "Works out when the next run is due."
 //! kind = "logic"                # logic | effect | composition | contract
 //!
 //! [[allow-dependency]]
@@ -58,6 +60,8 @@ impl std::fmt::Display for Kind {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModuleLabel {
+    /// What the module is responsible for, in the developer's words. Optional.
+    pub concern: Option<String>,
     pub kind: Kind,
     pub allowed_dependencies: Vec<AllowedDependency>,
 }
@@ -78,6 +82,7 @@ pub struct LabelError {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 struct LabelForm {
+    concern: Option<String>,
     kind: String,
     #[serde(default)]
     allow_dependency: Vec<AllowedForm>,
@@ -123,7 +128,17 @@ pub fn parse(text: &str) -> Result<ModuleLabel, LabelError> {
             reason: allowed.reason,
         });
     }
+    let concern = match form.concern {
+        Some(concern) if concern.trim().is_empty() => {
+            return Err(LabelError {
+                message: "the concern is empty: state it or leave it out".to_string(),
+            });
+        }
+        Some(concern) => Some(concern.trim().to_string()),
+        None => None,
+    };
     Ok(ModuleLabel {
+        concern,
         kind,
         allowed_dependencies,
     })
@@ -150,6 +165,19 @@ mod tests {
     }
 
     #[test]
+    fn reads_an_optional_concern() {
+        let label = parse("concern = \"  Tells the time.  \"\nkind = \"effect\"\n").unwrap();
+        assert_eq!(label.concern.as_deref(), Some("Tells the time."));
+        assert_eq!(parse("kind = \"effect\"").unwrap().concern, None);
+        assert!(
+            parse("concern = \" \"\nkind = \"effect\"")
+                .unwrap_err()
+                .message
+                .contains("concern is empty")
+        );
+    }
+
+    #[test]
     fn reads_each_kind() {
         for kind in [Kind::Logic, Kind::Effect, Kind::Composition, Kind::Contract] {
             assert_eq!(parse(&format!("kind = \"{kind}\"")).unwrap().kind, kind);
@@ -170,7 +198,7 @@ mod tests {
                 .message
                 .contains("gives no reason")
         );
-        assert!(parse("kind = \"logic\"\nconcern = \"x\"").is_err());
+        assert!(parse("kind = \"logic\"\nconcerns = \"x\"").is_err());
         assert!(parse("").is_err());
     }
 }

@@ -1,1 +1,2 @@
+concern = "Sends alerts."
 kind = "effect"

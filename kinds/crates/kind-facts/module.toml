@@ -1,1 +1,2 @@
+concern = "Describes a project's code as a kind check needs it, in any language: its packages, the calls their functions make and who chose each call's target, and comments addressed to the checker."
 kind = "contract"

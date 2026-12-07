@@ -1,1 +1,2 @@
+concern = "Shows text to the person running the program."
 kind = "effect"

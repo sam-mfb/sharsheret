@@ -79,6 +79,7 @@ impl Project {
             self.labels.insert(
                 dir.into(),
                 LabelState::Labeled(ModuleLabel {
+                    concern: None,
                     kind,
                     allowed_dependencies: vec![],
                 }),

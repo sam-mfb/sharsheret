@@ -1,1 +1,2 @@
+concern = "Reads text files."
 kind = "effect"

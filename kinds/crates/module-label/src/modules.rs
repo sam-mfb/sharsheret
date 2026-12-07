@@ -161,6 +161,7 @@ mod tests {
 
     fn labeled(kind: Kind) -> LabelState {
         LabelState::Labeled(ModuleLabel {
+            concern: None,
             kind,
             allowed_dependencies: vec![],
         })

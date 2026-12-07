@@ -1,1 +1,2 @@
+concern = "Reads a waiver: which rule it waives, and why."
 kind = "logic"

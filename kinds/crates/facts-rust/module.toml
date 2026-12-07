@@ -1,1 +1,2 @@
+concern = "Gathers the facts a kind check needs for a Rust project."
 kind = "effect"

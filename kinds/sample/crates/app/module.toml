@@ -1,1 +1,2 @@
+concern = "Runs the scheduled job."
 kind = "composition"

@@ -1,1 +1,2 @@
+concern = "Defines a project's modules: reads each module's label, and groups packages into modules by where labels are."
 kind = "logic"

@@ -1,1 +1,2 @@
+concern = "Summarizes runs as text."
 kind = "logic"

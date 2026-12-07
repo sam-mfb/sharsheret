@@ -1,1 +1,2 @@
+concern = "Decides whether each module's code agrees with its declared kind, and reports where it does not."
 kind = "logic"
