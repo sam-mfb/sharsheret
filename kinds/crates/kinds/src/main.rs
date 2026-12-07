@@ -1,7 +1,9 @@
 //! `sst-kinds <project root> [--declarations <file>] [--work-dir <dir>]`
 //!
-//! Checks each module of a Rust workspace against the kind its label file
-//! declares, and prints the report. The shipped standard-library
+//! Checks each module of a Rust project against the kind its label file
+//! declares, and prints the report. The project's settings file,
+//! `sst-kinds.toml` at its root, may list the Cargo workspaces that make up
+//! the project; by default it is the one at the root. The shipped standard-library
 //! declarations are always used; `--declarations` lays a project's own over
 //! them, and defaults to `declarations.toml` at the project root when that
 //! file exists. Exits with 1 when there are violations, 2 when the check
@@ -9,15 +11,16 @@
 
 use effect_declarations::Declarations;
 use facts_rust::{PINNED_TOOLCHAIN, RustFacts, build_driver};
-use kind_check::{LabelState, Severity, check};
+use kind_check::{Severity, check};
 use kind_facts::FactGatherer;
-use module_label::LABEL_FILE;
+use module_label::{LABEL_FILE, LabelState, group, label_dirs};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 const SHIPPED_DECLARATIONS: &str = include_str!("../../../declarations/rust-std.toml");
 const SHIPPED_LABEL: &str = "shipped rust-std.toml";
+const SETTINGS_FILE: &str = "sst-kinds.toml";
 
 struct Options {
     root: PathBuf,
@@ -61,30 +64,43 @@ fn run(options: &Options) -> Result<usize, String> {
         None => shipped,
     };
 
+    let settings_path = options.root.join(SETTINGS_FILE);
+    let settings = project_files::read_optional(&settings_path)?;
+    let workspaces = facts_rust::workspaces(settings.as_deref())
+        .map_err(|e| format!("{}: {e}", label(&settings_path, &options.root)))?;
+
     let driver =
         build_driver(PINNED_TOOLCHAIN, &options.work_dir.join("driver")).map_err(|e| e.message)?;
     let gatherer = RustFacts {
         toolchain: PINNED_TOOLCHAIN.to_string(),
         driver,
         work_dir: options.work_dir.clone(),
+        workspaces,
     };
     let facts = gatherer.gather(&options.root).map_err(|e| e.message)?;
 
+    // Every label file at or above a package.
     let mut labels = BTreeMap::new();
-    for (name, module) in &facts.modules {
-        let path = options.root.join(&module.dir).join(LABEL_FILE);
-        let state = match project_files::read_optional(&path) {
-            Ok(Some(text)) => match module_label::parse(&text) {
-                Ok(label) => LabelState::Labeled(label),
-                Err(e) => LabelState::Invalid(e.message),
-            },
-            Ok(None) => LabelState::Missing,
-            Err(message) => LabelState::Invalid(message),
-        };
-        labels.insert(name.clone(), state);
+    for package in facts.packages.values() {
+        for dir in label_dirs(&package.dir) {
+            if labels.contains_key(&dir) {
+                continue;
+            }
+            let path = options.root.join(&dir).join(LABEL_FILE);
+            let state = match project_files::read_optional(&path) {
+                Ok(Some(text)) => match module_label::parse(&text) {
+                    Ok(label) => LabelState::Labeled(label),
+                    Err(e) => LabelState::Invalid(e.message),
+                },
+                Ok(None) => continue,
+                Err(message) => LabelState::Invalid(message),
+            };
+            labels.insert(dir, state);
+        }
     }
+    let modules = group(&facts.packages, &labels);
 
-    let report = check(&facts, &labels, &declarations);
+    let report = check(&facts, &modules, &declarations);
     console::out(&report.render());
     Ok(report.count(Severity::Violation))
 }

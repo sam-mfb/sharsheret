@@ -15,13 +15,14 @@ The first run builds the driver and the project, which takes a few minutes. The 
 
 ## What a project provides
 
-- **A label for each module.** A file named `module.toml` in the module's directory, the same in every language: `kind = "logic"`. It may also approve a dependency the rules forbid, with a reason, under `[[allow-dependency]]`.
+- **A label for each module.** A module is a directory holding a file named `module.toml`, the same in every language: `kind = "logic"`. Every package at or below that directory belongs to the module, unless a nearer directory has its own label. So a module can span several packages, such as a library and a helper program it builds. A package with no label at or above it is a module of its own, unlabeled. The label may also approve a dependency the rules forbid, with a reason, under `[[allow-dependency]]`.
+- **Optionally, the project's Cargo workspaces.** By default the project is the one workspace at its root. A project whose code spans several lists them in `sst-kinds.toml` at its root, under `[[rust.workspace]]`; `allow-unstable = true` checks one with the compiler's unstable features enabled. A member of any listed workspace is project code.
 - **Declarations for outside packages.** The analysis does not read outside code, so it is told which outside operations are effects. Declarations for Rust's own crates are shipped in `declarations/rust-std.toml`. A project's `declarations.toml` is laid over them. Each package gets a default (`pure`, `undetermined` or `effect:<category>`) and may classify paths inside it; the longest matching path wins. A package nobody declares is undetermined, never assumed pure. A declaration can name the version it describes, and the check warns when the build uses another.
 - **Waivers in the code.** A comment `sst-allow(effect): <reason>` directly before an item approves the effects inside it. The text inside the comment is the same in every language; how comments are written and which code one covers is each language's concern. In Rust, a waiver is a `//` comment and covers the next item when only whitespace, comments and attributes come between. A waiver in the wrong place, a misspelled one, or one that approves nothing is reported.
 
 ## The rules
 
-An effect is a call to an outside operation declared as an effect, or a foreign call. A module **performs** an effect when its own code makes such a call. It **reaches** an effect when it calls a function in another project module that performs or reaches one. A call through a generic parameter, a trait object or a function value is injected: it reaches nothing, because the effect belongs to whoever supplied the value.
+An effect is a call to an outside operation declared as an effect, or a foreign call. Calls between packages of one module stay inside it. A module **performs** an effect when its own code makes such a call. It **reaches** an effect when it calls a function in another project module that performs or reaches one. A call through a generic parameter, a trait object or a function value is injected: it reaches nothing, because the effect belongs to whoever supplied the value.
 
 | Declared kind | Must | Must not |
 |---|---|---|
@@ -44,17 +45,16 @@ A waived effect does not count as performed, so callers do not reach it either. 
 
 ## Layout
 
-Each crate has a `module.toml`, and the checker passes its own check.
+Each module has a `module.toml`, and the checker passes its own check. `sst-kinds.toml` adds the driver's workspace.
 
-| Crate | Kind | Concern |
+| Module | Kind | Concern |
 |---|---|---|
 | `kind-facts` | contract | The facts about a project's code that a check needs, independent of language |
 | `effect-declarations` | logic | Reading and applying declarations of outside effects |
 | `module-label` | logic | Reading a module's label file |
 | `waivers` | logic | The grammar of a waiver |
 | `kind-check` | logic | The rules, and the report |
-| `facts-rust` | effect | Gathering the facts for a Cargo workspace, through a rustc driver in `driver/` |
-| `facts-rust/records` | contract | The records the driver writes |
+| `facts-rust` | effect | Gathering the facts for a Rust project. Three packages: the runner; the rustc driver in `driver/`, a separate workspace because it links the compiler; and in `records/`, the format the two share |
 | `project-files` | effect | Reading files |
 | `console` | effect | Writing to the terminal |
 | `kinds` | composition | The `sst-kinds` program |

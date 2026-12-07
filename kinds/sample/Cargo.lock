@@ -3,9 +3,14 @@
 version = 4
 
 [[package]]
+name = "alert-message"
+version = "0.1.0"
+
+[[package]]
 name = "alerts"
 version = "0.1.0"
 dependencies = [
+ "alert-message",
  "beacon",
 ]
 

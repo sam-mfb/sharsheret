@@ -33,18 +33,10 @@ mod render;
 mod tests;
 
 use effect_declarations::{Classification, Declarations};
-use kind_facts::{CallTarget, FunctionId, ModuleName, ProjectFacts, Span};
-use module_label::{Kind, ModuleLabel};
+use kind_facts::{CallTarget, FunctionId, PackageName, ProjectFacts, Span};
+use module_label::{Kind, LabelState, ModuleName, Modules};
 use std::collections::{BTreeMap, BTreeSet};
 use waivers::Rule;
-
-/// What a module's label file said.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum LabelState {
-    Labeled(ModuleLabel),
-    Missing,
-    Invalid(String),
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Severity {
@@ -71,6 +63,7 @@ pub struct Finding {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModuleSummary {
+    pub packages: Vec<PackageName>,
     pub declared: Option<Kind>,
     pub inferred: Kind,
     /// Effect sites performed and not waived.
@@ -116,25 +109,22 @@ struct EffectSite {
     waived: bool,
 }
 
-pub fn check(
-    facts: &ProjectFacts,
-    labels: &BTreeMap<ModuleName, LabelState>,
-    declarations: &Declarations,
-) -> Report {
+pub fn check(facts: &ProjectFacts, modules: &Modules, declarations: &Declarations) -> Report {
     let mut findings = Vec::new();
-    let kind_of = |module: &ModuleName| match labels.get(module) {
+    let kind_of = |module: &ModuleName| match modules.modules.get(module).map(|m| &m.label) {
         Some(LabelState::Labeled(label)) => Some(label.kind),
         _ => None,
     };
+    let module_of = |package: &PackageName| module_of(modules, package);
 
-    let mut active = read_directives(facts, &mut findings);
+    let mut active = read_directives(facts, modules, &mut findings);
 
     // Classify every call.
     let mut sites = Vec::new();
     let mut undetermined: BTreeMap<(ModuleName, String), Vec<Span>> = BTreeMap::new();
     let mut edges: Vec<(&FunctionId, &FunctionId, &str, &Span)> = Vec::new();
     for call in &facts.calls {
-        let module = &call.caller.module;
+        let module = &module_of(&call.caller.package);
         let (operation, category) = match &call.target {
             CallTarget::Project { function, name } => {
                 edges.push((&call.caller, function, name, &call.at));
@@ -197,15 +187,20 @@ pub fn check(
         }
     }
 
-    let mut modules = BTreeMap::new();
-    for (name, module) in &facts.modules {
+    let mut summaries = BTreeMap::new();
+    for (name, module) in &modules.modules {
         let declared = kind_of(name);
-        let own: Vec<&EffectSite> = sites.iter().filter(|s| &s.caller.module == name).collect();
+        let own: Vec<&EffectSite> = sites
+            .iter()
+            .filter(|s| &module_of(&s.caller.package) == name)
+            .collect();
         let performed: Vec<&EffectSite> = own.iter().copied().filter(|s| !s.waived).collect();
         let reaches: Vec<_> = edges
             .iter()
             .filter(|(caller, callee, _, _)| {
-                &caller.module == name && &callee.module != name && witness.contains_key(callee)
+                &module_of(&caller.package) == name
+                    && &module_of(&callee.package) != name
+                    && witness.contains_key(callee)
             })
             .collect();
         let undetermined_here: Vec<(&String, &Vec<Span>)> = undetermined
@@ -227,9 +222,10 @@ pub fn check(
         } else {
             Kind::Logic
         };
-        modules.insert(
+        summaries.insert(
             name.clone(),
             ModuleSummary {
+                packages: module.packages.iter().cloned().collect(),
                 declared,
                 inferred,
                 performs: performed.len(),
@@ -252,9 +248,9 @@ pub fn check(
             });
         };
 
-        let label = match labels.get(name) {
-            Some(LabelState::Labeled(label)) => label,
-            Some(LabelState::Invalid(message)) => {
+        let label = match &module.label {
+            LabelState::Labeled(label) => label,
+            LabelState::Invalid(message) => {
                 add(
                     Severity::Violation,
                     "label",
@@ -263,7 +259,7 @@ pub fn check(
                 );
                 continue;
             }
-            Some(LabelState::Missing) | None => {
+            LabelState::Missing => {
                 add(
                     Severity::Warning,
                     "label",
@@ -296,7 +292,7 @@ pub fn check(
                 group(reaches.iter().map(|(_, callee, n, at)| {
                     (
                         (
-                            callee.module.clone(),
+                            module_of(&callee.package),
                             n.to_string(),
                             witness[callee].clone(),
                         ),
@@ -333,8 +329,9 @@ pub fn check(
                 );
             }
         }
-        // Undetermined calls matter where effects are forbidden or required.
-        if kind != Kind::Composition {
+        // Undetermined calls matter where effects are forbidden. Where one is
+        // required and none is found, the warning above counts them.
+        if matches!(kind, Kind::Logic | Kind::Contract) {
             for (package, spans) in &undetermined_here {
                 add(
                     Severity::Warning,
@@ -404,7 +401,7 @@ pub fn check(
     for gap in &facts.gaps {
         findings.push(Finding {
             severity: Severity::Note,
-            module: gap.module.clone(),
+            module: gap.package.as_ref().map(module_of),
             rule: "gap",
             message: gap.reason.clone(),
             at: gap.at.clone(),
@@ -417,20 +414,25 @@ pub fn check(
             .cmp(&(&b.module, b.severity, b.rule, &b.at, &b.message))
     });
     Report {
-        modules,
+        modules: summaries,
         findings,
         declaration_sources: declarations.sources(),
     }
 }
 
 /// Reads the directives, reporting those that are not usable waivers.
-fn read_directives(facts: &ProjectFacts, findings: &mut Vec<Finding>) -> Vec<ActiveWaiver> {
+fn read_directives(
+    facts: &ProjectFacts,
+    modules: &Modules,
+    findings: &mut Vec<Finding>,
+) -> Vec<ActiveWaiver> {
     let mut active = Vec::new();
     for directive in &facts.directives {
+        let module = module_of(modules, &directive.package);
         let mut refuse = |message: String| {
             findings.push(Finding {
                 severity: Severity::Violation,
-                module: Some(directive.module.clone()),
+                module: Some(module.clone()),
                 rule: "waiver",
                 message,
                 at: Some(directive.at.clone()),
@@ -443,7 +445,7 @@ fn read_directives(facts: &ProjectFacts, findings: &mut Vec<Finding>) -> Vec<Act
                 "has a waiver that covers no code; put it directly before an item".to_string(),
             ),
             (Ok(waiver), Some(covers)) => active.push(ActiveWaiver {
-                module: directive.module.clone(),
+                module: module.clone(),
                 rule: waiver.rule,
                 covers: covers.clone(),
                 at: directive.at.clone(),
@@ -462,7 +464,7 @@ fn check_versions(facts: &ProjectFacts, declarations: &Declarations, findings: &
         if !seen.insert(declared.package.clone()) || declared.version == "toolchain" {
             continue;
         }
-        if let Some(built) = facts.package_versions.get(&declared.package)
+        if let Some(built) = facts.outside_versions.get(&declared.package)
             && built != &declared.version
         {
             findings.push(Finding {
@@ -478,6 +480,15 @@ fn check_versions(facts: &ProjectFacts, declarations: &Declarations, findings: &
             });
         }
     }
+}
+
+/// The module a package belongs to. Every package the facts name should be
+/// in `modules`; one that is not stands as a module of its own.
+fn module_of(modules: &Modules, package: &PackageName) -> ModuleName {
+    modules
+        .module_of(package)
+        .cloned()
+        .unwrap_or_else(|| ModuleName(package.0.clone()))
 }
 
 /// Groups spans by key, keeping keys in order.

@@ -1,7 +1,7 @@
 # A small project for trying the kind checker. Some modules follow the
 # rules; others break one on purpose. README.md lists what each should show.
 [workspace]
-members = ["crates/*"]
+members = ["crates/*", "crates/alerts/message"]
 exclude = ["vendor"]
 resolver = "3"
 

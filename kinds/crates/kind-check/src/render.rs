@@ -24,6 +24,10 @@ impl Report {
                 "  {:width$}  {declared:<11}  performs {}, waived {}, reaches {}, undetermined {}{inferred}",
                 name.0, m.performs, m.waived, m.reaches, m.undetermined
             );
+            if m.packages.len() > 1 || m.packages.first().is_some_and(|p| p.0 != name.0) {
+                let packages: Vec<&str> = m.packages.iter().map(|p| p.0.as_str()).collect();
+                let _ = writeln!(out, "  {:width$}  packages: {}", "", packages.join(", "));
+            }
         }
         out.push_str("\nFindings\n");
         if self.findings.is_empty() {

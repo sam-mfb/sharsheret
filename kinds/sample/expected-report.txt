@@ -1,5 +1,6 @@
 Modules
   alerts        effect       performs 1, waived 0, reaches 0, undetermined 0
+                packages: alert-message, alerts
   app           composition  performs 1, waived 0, reaches 3, undetermined 0  (code looks like effect)
   clock         contract     performs 0, waived 0, reaches 0, undetermined 0
   notes         unlabeled    performs 1, waived 0, reaches 0, undetermined 0  (code looks like effect)

@@ -2,8 +2,10 @@
 //! does not depend on the language. A language implementation of
 //! [`FactGatherer`] produces them.
 //!
-//! A module is a unit the project treats as self-contained, such as a Cargo
-//! package. A function is any body of code that makes calls; a closure's
+//! A package is a unit the language's build tool builds, such as a Cargo
+//! package. The facts do not say which module a package belongs to; that is
+//! decided by where the project's label files are. A function is any body
+//! of code that makes calls; a closure's
 //! calls belong to the function that contains it. Each call says where it
 //! goes: into project code, into an outside package, or to code the caller
 //! was given (an injected dependency, reached through a generic parameter,
@@ -27,40 +29,40 @@ pub struct GatherError {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ProjectFacts {
-    pub modules: BTreeMap<ModuleName, Module>,
+    pub packages: BTreeMap<PackageName, Package>,
     /// Every call made from project code, in no particular order.
     pub calls: Vec<Call>,
     /// Comments addressed to the checker, with the code each one covers.
     pub directives: Vec<Directive>,
     /// The version of each outside package the build uses, by the name its
     /// calls give as their package. Several versions are joined with ", ".
-    pub package_versions: BTreeMap<String, String>,
+    pub outside_versions: BTreeMap<String, String>,
     /// Places where the facts are known to be incomplete.
     pub gaps: Vec<Gap>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct ModuleName(pub String);
+pub struct PackageName(pub String);
 
-impl std::fmt::Display for ModuleName {
+impl std::fmt::Display for PackageName {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.0)
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Module {
-    /// The module's directory, relative to the project root. Its label file
-    /// lives here.
+pub struct Package {
+    /// The package's directory, relative to the project root, with `/`
+    /// between components; empty for the root itself.
     pub dir: String,
-    /// The project modules this one declares it depends on.
-    pub dependencies: BTreeSet<ModuleName>,
+    /// The project packages this one declares it depends on.
+    pub dependencies: BTreeSet<PackageName>,
 }
 
-/// A function in project code. `path` identifies it within its module.
+/// A function in project code. `path` identifies it within its package.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct FunctionId {
-    pub module: ModuleName,
+    pub package: PackageName,
     pub path: String,
 }
 
@@ -75,7 +77,7 @@ pub struct Call {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CallTarget {
-    /// A function in project code, possibly in the caller's own module.
+    /// A function in project code, possibly in the caller's own package.
     Project { function: FunctionId, name: String },
     /// An operation in a package outside the project. `path` is the
     /// operation's name from the package root, segments joined by `::`,
@@ -93,7 +95,7 @@ pub enum CallTarget {
 /// to, or `None` when it is not placed where it can apply to anything.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Directive {
-    pub module: ModuleName,
+    pub package: PackageName,
     pub text: String,
     pub at: Span,
     pub covers: Option<Span>,
@@ -101,7 +103,7 @@ pub struct Directive {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Gap {
-    pub module: Option<ModuleName>,
+    pub package: Option<PackageName>,
     pub reason: String,
     pub at: Option<Span>,
 }

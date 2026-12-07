@@ -1,6 +1,6 @@
 use super::*;
-use kind_facts::{Call, Directive, Gap, Module};
-use module_label::AllowedDependency;
+use kind_facts::{Call, Directive, Gap, Package, PackageName};
+use module_label::{AllowedDependency, ModuleLabel, group};
 
 const DECLARATIONS: &str = r#"
 [packages.std]
@@ -22,9 +22,14 @@ fn m(name: &str) -> ModuleName {
     ModuleName(name.into())
 }
 
-fn f(module: &str, path: &str) -> FunctionId {
+fn p(name: &str) -> PackageName {
+    PackageName(name.into())
+}
+
+/// A function in the named package.
+fn f(package: &str, path: &str) -> FunctionId {
     FunctionId {
-        module: m(module),
+        package: p(package),
         path: path.into(),
     }
 }
@@ -39,10 +44,10 @@ fn at(file: &str, lo: usize) -> Span {
     }
 }
 
-/// A project built up call by call.
+/// A project built up call by call. Labels are keyed by directory.
 struct Project {
     facts: ProjectFacts,
-    labels: BTreeMap<ModuleName, LabelState>,
+    labels: BTreeMap<String, LabelState>,
 }
 
 impl Project {
@@ -53,27 +58,37 @@ impl Project {
         }
     }
 
-    fn module(mut self, name: &str, kind: Option<Kind>, deps: &[&str]) -> Self {
-        self.facts.modules.insert(
-            m(name),
-            Module {
-                dir: name.into(),
-                dependencies: deps.iter().map(|d| m(d)).collect(),
+    /// A module of one package, in a directory of its own name.
+    fn module(self, name: &str, kind: Option<Kind>, deps: &[&str]) -> Self {
+        self.package(name, name, deps).label(name, kind)
+    }
+
+    fn package(mut self, name: &str, dir: &str, deps: &[&str]) -> Self {
+        self.facts.packages.insert(
+            p(name),
+            Package {
+                dir: dir.into(),
+                dependencies: deps.iter().map(|d| p(d)).collect(),
             },
         );
-        let state = match kind {
-            Some(kind) => LabelState::Labeled(ModuleLabel {
-                kind,
-                allowed_dependencies: vec![],
-            }),
-            None => LabelState::Missing,
-        };
-        self.labels.insert(m(name), state);
+        self
+    }
+
+    fn label(mut self, dir: &str, kind: Option<Kind>) -> Self {
+        if let Some(kind) = kind {
+            self.labels.insert(
+                dir.into(),
+                LabelState::Labeled(ModuleLabel {
+                    kind,
+                    allowed_dependencies: vec![],
+                }),
+            );
+        }
         self
     }
 
     fn allow(mut self, module: &str, dependency: &str) -> Self {
-        if let Some(LabelState::Labeled(label)) = self.labels.get_mut(&m(module)) {
+        if let Some(LabelState::Labeled(label)) = self.labels.get_mut(module) {
             label.allowed_dependencies.push(AllowedDependency {
                 module: dependency.into(),
                 reason: "because".into(),
@@ -115,9 +130,9 @@ impl Project {
         )
     }
 
-    fn waiver(mut self, module: &str, text: &str, at: Span, covers: Option<Span>) -> Self {
+    fn waiver(mut self, package: &str, text: &str, at: Span, covers: Option<Span>) -> Self {
         self.facts.directives.push(Directive {
-            module: m(module),
+            package: p(package),
             text: text.into(),
             at,
             covers,
@@ -126,7 +141,11 @@ impl Project {
     }
 
     fn check(&self) -> Report {
-        check(&self.facts, &self.labels, &declarations())
+        check(
+            &self.facts,
+            &group(&self.facts.packages, &self.labels),
+            &declarations(),
+        )
     }
 }
 
@@ -294,10 +313,8 @@ fn an_effect_module_must_perform_an_effect() {
         .check();
     assert_eq!(
         rules(&unknown, "clock"),
-        vec![
-            (Severity::Warning, "performs-no-effect"),
-            (Severity::Warning, "undetermined")
-        ]
+        vec![(Severity::Warning, "performs-no-effect")],
+        "undetermined calls are counted in that warning, not listed"
     );
 }
 
@@ -473,7 +490,7 @@ fn unlabeled_and_invalid_labels_are_reported_with_the_inferred_kind() {
         .external(f("loose", "a"), "std", "std::fs::read", at("l.rs", 1));
     project
         .labels
-        .insert(m("broken"), LabelState::Invalid("bad kind".into()));
+        .insert("broken".into(), LabelState::Invalid("bad kind".into()));
     let report = project.check();
     let loose = report
         .findings
@@ -508,11 +525,11 @@ fn declaration_versions_are_compared_with_the_build() {
     let mut project = Project::new();
     project
         .facts
-        .package_versions
+        .outside_versions
         .insert("http".into(), "1.2.0".into());
     project
         .facts
-        .package_versions
+        .outside_versions
         .insert("std".into(), "1.98.1".into());
     let report = project.check();
     assert_eq!(report.findings.len(), 1);
@@ -528,7 +545,7 @@ fn declaration_versions_are_compared_with_the_build() {
 fn gaps_are_noted() {
     let mut project = Project::new().module("calc", Some(Kind::Logic), &[]);
     project.facts.gaps.push(Gap {
-        module: Some(m("calc")),
+        package: Some(p("calc")),
         reason: "no body".into(),
         at: None,
     });
@@ -550,4 +567,52 @@ fn the_report_renders_modules_and_findings() {
     ));
     assert!(text.contains("at calc.rs:3:1"));
     assert!(text.contains("1 violations, 0 warnings, 0 notes. Declarations: decl"));
+}
+
+#[test]
+fn a_module_spanning_packages_is_checked_as_one() {
+    // The facts module holds three packages; only its driver performs.
+    let report = Project::new()
+        .package("facts", "facts", &["records", "calc"])
+        .package("records", "facts/records", &[])
+        .package("driver", "facts/driver", &["records"])
+        .label("facts", Some(Kind::Effect))
+        .module("calc", Some(Kind::Logic), &[])
+        .module("user", Some(Kind::Logic), &["records"])
+        .external(
+            f("driver", "main"),
+            "std",
+            "std::fs::write",
+            at("facts/driver/main.rs", 1),
+        )
+        .project(
+            f("facts", "run"),
+            f("records", "read"),
+            at("facts/lib.rs", 1),
+        )
+        .project(
+            f("records", "read"),
+            f("driver", "main"),
+            at("facts/records/lib.rs", 1),
+        )
+        .project(f("user", "go"), f("records", "read"), at("user.rs", 1))
+        .check();
+    let facts = &report.modules[&m("facts")];
+    assert_eq!(facts.packages, vec![p("driver"), p("facts"), p("records")]);
+    assert_eq!(
+        (facts.performs, facts.reaches),
+        (1, 0),
+        "calls between its own packages reach nothing"
+    );
+    assert!(rules(&report, "facts").is_empty());
+    assert!(rules(&report, "calc").is_empty());
+    // A logic module using any package of an effect module breaks both rules.
+    assert_eq!(
+        rules(&report, "user"),
+        vec![
+            (Severity::Violation, "dependency"),
+            (Severity::Violation, "reaches-effect")
+        ]
+    );
+    assert!(report.render().contains("packages: driver, facts, records"));
 }

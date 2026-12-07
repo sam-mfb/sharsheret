@@ -3,49 +3,60 @@
 use crate::names::plain_path;
 use facts_rust_records::{self as r, Dispatch, Record};
 use kind_facts::{
-    Call, CallTarget, Directive, FunctionId, Gap, Module, ModuleName, ProjectFacts, Span,
+    Call, CallTarget, Directive, FunctionId, Gap, Package, PackageName, ProjectFacts, Span,
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-/// The workspace as `cargo metadata` describes it.
+/// The project's packages as `cargo metadata` describes them, across every
+/// checked workspace.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Workspace {
-    /// Package name to module.
-    pub modules: BTreeMap<String, Module>,
-    /// Crate name of each workspace target to its package.
+    /// Package name to package.
+    pub packages: BTreeMap<String, Package>,
+    /// Crate name of each project target to its package.
     pub crates: BTreeMap<String, String>,
     /// Crate name of each outside library to its versions.
-    pub package_versions: BTreeMap<String, BTreeSet<String>>,
+    pub outside_versions: BTreeMap<String, BTreeSet<String>>,
 }
 
-/// Reads `cargo metadata --format-version 1` output for the workspace at `root`.
-pub fn workspace(metadata: &str, root: &Path) -> Result<Workspace, String> {
-    let value: Value =
-        serde_json::from_str(metadata).map_err(|e| format!("cargo metadata output: {e}"))?;
-    let members: BTreeSet<&str> = value["workspace_members"]
-        .as_array()
-        .ok_or("cargo metadata has no workspace_members")?
+/// Reads `cargo metadata --format-version 1` output for each workspace of
+/// the project at `root`. A package that is a member of any of them is
+/// project code; every other package is outside.
+pub fn workspace(metadata: &[String], root: &Path) -> Result<Workspace, String> {
+    let values: Vec<Value> = metadata
         .iter()
-        .filter_map(Value::as_str)
-        .collect();
-    let packages = value["packages"]
-        .as_array()
-        .ok_or("cargo metadata has no packages")?;
+        .map(|m| serde_json::from_str(m).map_err(|e| format!("cargo metadata output: {e}")))
+        .collect::<Result<_, _>>()?;
+    let mut members: BTreeSet<&str> = BTreeSet::new();
+    let mut packages: Vec<&Value> = Vec::new();
+    for value in &values {
+        members.extend(
+            value["workspace_members"]
+                .as_array()
+                .ok_or("cargo metadata has no workspace_members")?
+                .iter()
+                .filter_map(Value::as_str),
+        );
+        packages.extend(
+            value["packages"]
+                .as_array()
+                .ok_or("cargo metadata has no packages")?
+                .iter(),
+        );
+    }
+    let is_member = |p: &Value| p["id"].as_str().is_some_and(|id| members.contains(id));
     let member_names: BTreeSet<&str> = packages
         .iter()
-        .filter(|p| p["id"].as_str().is_some_and(|id| members.contains(id)))
+        .filter(|p| is_member(p))
         .filter_map(|p| p["name"].as_str())
         .collect();
     let mut workspace = Workspace::default();
     for package in packages {
         let name = package["name"].as_str().ok_or("a package has no name")?;
-        let is_member = package["id"]
-            .as_str()
-            .is_some_and(|id| members.contains(id));
         let targets = package["targets"].as_array().cloned().unwrap_or_default();
-        if !is_member {
+        if !is_member(package) {
             let version = package["version"].as_str().unwrap_or("?");
             for target in &targets {
                 let kinds = target["kind"].as_array().cloned().unwrap_or_default();
@@ -55,7 +66,7 @@ pub fn workspace(metadata: &str, root: &Path) -> Result<Workspace, String> {
                 {
                     let crate_name = target["name"].as_str().unwrap_or(name).replace('-', "_");
                     workspace
-                        .package_versions
+                        .outside_versions
                         .entry(crate_name)
                         .or_default()
                         .insert(version.to_string());
@@ -77,8 +88,10 @@ pub fn workspace(metadata: &str, root: &Path) -> Result<Workspace, String> {
         let dir = dir
             .strip_prefix(root)
             .unwrap_or(dir)
-            .to_string_lossy()
-            .to_string();
+            .components()
+            .map(|c| c.as_os_str().to_string_lossy().to_string())
+            .collect::<Vec<_>>()
+            .join("/");
         let dependencies = package["dependencies"]
             .as_array()
             .cloned()
@@ -87,11 +100,11 @@ pub fn workspace(metadata: &str, root: &Path) -> Result<Workspace, String> {
             .filter(|d| d["kind"].is_null())
             .filter_map(|d| d["name"].as_str())
             .filter(|d| member_names.contains(d))
-            .map(|d| ModuleName(d.to_string()))
+            .map(|d| PackageName(d.to_string()))
             .collect();
         workspace
-            .modules
-            .insert(name.to_string(), Module { dir, dependencies });
+            .packages
+            .insert(name.to_string(), Package { dir, dependencies });
     }
     Ok(workspace)
 }
@@ -99,13 +112,13 @@ pub fn workspace(metadata: &str, root: &Path) -> Result<Workspace, String> {
 /// Builds the facts from the workspace and each compiled crate's records.
 pub fn facts(workspace: Workspace, crates: Vec<Vec<Record>>, root: &Path) -> ProjectFacts {
     let mut facts = ProjectFacts {
-        modules: workspace
-            .modules
+        packages: workspace
+            .packages
             .iter()
-            .map(|(name, module)| (ModuleName(name.clone()), module.clone()))
+            .map(|(name, package)| (PackageName(name.clone()), package.clone()))
             .collect(),
-        package_versions: workspace
-            .package_versions
+        outside_versions: workspace
+            .outside_versions
             .iter()
             .map(|(name, versions)| {
                 (
@@ -123,23 +136,23 @@ pub fn facts(workspace: Workspace, crates: Vec<Vec<Record>>, root: &Path) -> Pro
         line: s.line,
         column: s.column,
     };
-    let module_of = |crate_name: &str| {
+    let package_of = |crate_name: &str| {
         workspace
             .crates
             .get(crate_name)
-            .map(|p| ModuleName(p.clone()))
+            .map(|p| PackageName(p.clone()))
     };
     let mut seen_comments = BTreeSet::new();
     for records in crates {
         let Some(Record::Unit(unit)) = records.first() else {
             facts.gaps.push(Gap {
-                module: None,
+                package: None,
                 reason: "a crate's records have no unit record".into(),
                 at: None,
             });
             continue;
         };
-        let module = ModuleName(unit.package.clone());
+        let package = PackageName(unit.package.clone());
         for record in &records[1..] {
             match record {
                 Record::Unit(_) => {}
@@ -151,10 +164,10 @@ pub fn facts(workspace: Workspace, crates: Vec<Vec<Record>>, root: &Path) -> Pro
                         (Some(callee), Dispatch::Foreign) => CallTarget::Foreign {
                             path: plain_path(&callee.name),
                         },
-                        (Some(callee), _) => match module_of(&callee.crate_name) {
-                            Some(callee_module) => CallTarget::Project {
+                        (Some(callee), _) => match package_of(&callee.crate_name) {
+                            Some(callee_package) => CallTarget::Project {
                                 function: FunctionId {
-                                    module: callee_module,
+                                    package: callee_package,
                                     path: callee.path.clone(),
                                 },
                                 name: plain_path(&callee.name),
@@ -167,7 +180,7 @@ pub fn facts(workspace: Workspace, crates: Vec<Vec<Record>>, root: &Path) -> Pro
                     };
                     facts.calls.push(Call {
                         caller: FunctionId {
-                            module: module.clone(),
+                            package: package.clone(),
                             path: call.owner.path.clone(),
                         },
                         caller_name: plain_path(&call.owner.name),
@@ -178,9 +191,9 @@ pub fn facts(workspace: Workspace, crates: Vec<Vec<Record>>, root: &Path) -> Pro
                 Record::Comment(comment) => {
                     // A package's library and binary can share source files.
                     let at = span(&comment.span);
-                    if seen_comments.insert((module.clone(), at.clone())) {
+                    if seen_comments.insert((package.clone(), at.clone())) {
                         facts.directives.push(Directive {
-                            module: module.clone(),
+                            package: package.clone(),
                             text: comment.text.clone(),
                             at,
                             covers: comment.covers.as_ref().map(span),
@@ -188,7 +201,7 @@ pub fn facts(workspace: Workspace, crates: Vec<Vec<Record>>, root: &Path) -> Pro
                     }
                 }
                 Record::Gap(gap) => facts.gaps.push(Gap {
-                    module: Some(module.clone()),
+                    package: Some(package.clone()),
                     reason: gap.reason.clone(),
                     at: gap.span.as_ref().map(span),
                 }),

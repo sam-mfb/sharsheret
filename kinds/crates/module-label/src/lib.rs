@@ -1,8 +1,14 @@
-//! A module's label: the kind its developer declares it to be, and any
-//! dependencies the developer approves although the rules forbid them.
+//! Modules and their labels.
 //!
-//! The label lives in a file named [`LABEL_FILE`] in the module's directory,
-//! whatever the language:
+//! A module is a directory holding a label file named [`LABEL_FILE`],
+//! whatever the language. Every package at or below that directory belongs
+//! to the module, unless a nearer directory has its own label file. A
+//! module can therefore span several packages, such as a library and a
+//! helper program it builds. A package with no label file at or above it is
+//! a module of its own, unlabeled.
+//!
+//! The label states the kind its developer declares the module to be, and
+//! any dependencies the developer approves although the rules forbid them:
 //!
 //! ```toml
 //! kind = "logic"                # logic | effect | composition | contract
@@ -11,6 +17,14 @@
 //! module = "system-clock"
 //! reason = "Reads the clock only in its test stand-in."
 //! ```
+//!
+//! A module is named after its directory's last component, or the whole
+//! path when two modules would share that name. An unlabeled package's
+//! module is named after the package.
+
+mod modules;
+
+pub use modules::{LabelState, ModuleEntry, ModuleName, Modules, group, label_dirs};
 
 use serde::Deserialize;
 

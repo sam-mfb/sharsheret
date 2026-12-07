@@ -1,0 +1,8 @@
+# The checker's code spans two Cargo workspaces: the main one, and the rustc
+# driver, which is built apart because it uses the compiler's internals.
+[[rust.workspace]]
+path = "."
+
+[[rust.workspace]]
+path = "crates/facts-rust/driver"
+allow-unstable = true

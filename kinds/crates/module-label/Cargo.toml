@@ -10,3 +10,4 @@ publish.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 toml.workspace = true
+kind-facts.workspace = true
