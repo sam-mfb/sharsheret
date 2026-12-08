@@ -3,7 +3,7 @@
 use crate::names::plain_path;
 use facts_rust_records::{self as r, Dispatch, Record};
 use kind_facts::{
-    Call, CallTarget, Directive, FunctionId, Gap, Package, PackageName, ProjectFacts, Span,
+    Body, Call, CallTarget, Directive, FunctionId, Gap, Package, PackageName, ProjectFacts, Span,
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -142,7 +142,9 @@ pub fn facts(workspace: Workspace, crates: Vec<Vec<Record>>, root: &Path) -> Pro
             .get(crate_name)
             .map(|p| PackageName(p.clone()))
     };
+    // A package's library and binary can share source files.
     let mut seen_comments = BTreeSet::new();
+    let mut seen_bodies = BTreeSet::new();
     for records in crates {
         let Some(Record::Unit(unit)) = records.first() else {
             facts.gaps.push(Gap {
@@ -189,7 +191,6 @@ pub fn facts(workspace: Workspace, crates: Vec<Vec<Record>>, root: &Path) -> Pro
                     });
                 }
                 Record::Comment(comment) => {
-                    // A package's library and binary can share source files.
                     let at = span(&comment.span);
                     if seen_comments.insert((package.clone(), at.clone())) {
                         facts.directives.push(Directive {
@@ -197,6 +198,16 @@ pub fn facts(workspace: Workspace, crates: Vec<Vec<Record>>, root: &Path) -> Pro
                             text: comment.text.clone(),
                             at,
                             covers: comment.covers.as_ref().map(span),
+                        });
+                    }
+                }
+                Record::Body(body) => {
+                    let at = span(&body.span);
+                    if seen_bodies.insert((package.clone(), at.clone())) {
+                        facts.bodies.push(Body {
+                            package: package.clone(),
+                            name: body.name.clone(),
+                            at,
                         });
                     }
                 }

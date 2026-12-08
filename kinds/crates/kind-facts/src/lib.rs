@@ -11,6 +11,9 @@
 //! was given (an injected dependency, reached through a generic parameter,
 //! an interface value or a function value). The facts do not judge whether a
 //! call is an effect; that is decided by declarations.
+//!
+//! The facts also list each body: code written by hand that runs, as
+//! opposed to declarations of types, interfaces and constants.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -34,6 +37,8 @@ pub struct ProjectFacts {
     pub calls: Vec<Call>,
     /// Comments addressed to the checker, with the code each one covers.
     pub directives: Vec<Directive>,
+    /// Every body in project code, in no particular order.
+    pub bodies: Vec<Body>,
     /// The version of each outside package the build uses, by the name its
     /// calls give as their package. Several versions are joined with ", ".
     pub outside_versions: BTreeMap<String, String>,
@@ -44,6 +49,7 @@ pub struct ProjectFacts {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct PackageName(pub String);
 
+// sst-allow(logic): A package name prints as its text.
 impl std::fmt::Display for PackageName {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.0)
@@ -90,6 +96,19 @@ pub enum CallTarget {
     Foreign { path: String },
 }
 
+/// Code written by hand that runs: a function, a method, or an
+/// implementation of an interface. Declarations of types, interfaces and
+/// constants are not bodies, nor is code the language's tools generate from
+/// a declaration, such as a derived implementation. Each language says how
+/// its code divides into bodies. `name` is for people to read; `at` is
+/// where the body starts, such as its signature.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Body {
+    pub package: PackageName,
+    pub name: String,
+    pub at: Span,
+}
+
 /// A comment addressed to the checker. `text` is the comment's content
 /// without the language's comment markers. `covers` is the code it applies
 /// to, or `None` when it is not placed where it can apply to anything.
@@ -120,6 +139,7 @@ pub struct Span {
     pub column: usize,
 }
 
+// sst-allow(logic): Waivers and the checker must agree on when one span lies inside another.
 impl Span {
     /// Whether `other` lies entirely within this span.
     pub fn contains(&self, other: &Span) -> bool {
@@ -127,6 +147,7 @@ impl Span {
     }
 }
 
+// sst-allow(logic): Every report prints a place the same way.
 impl std::fmt::Display for Span {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{}:{}:{}", self.file, self.line, self.column)

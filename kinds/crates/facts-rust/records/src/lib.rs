@@ -15,6 +15,7 @@ pub enum Record {
     Unit(Unit),
     Call(CallRecord),
     Comment(CommentRecord),
+    Body(BodyRecord),
     Gap(GapRecord),
 }
 
@@ -70,6 +71,16 @@ pub struct CommentRecord {
     pub text: String,
     pub span: Span,
     pub covers: Option<Span>,
+}
+
+/// Code written by hand that runs: a free function, an inherent method, a
+/// trait's default method, or a trait impl with at least one method, taken
+/// as a whole. Derived impls are not recorded. `name` is the item as people
+/// read it; `span` is its signature or impl header.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BodyRecord {
+    pub name: String,
+    pub span: Span,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -137,8 +148,12 @@ mod tests {
             }),
             Record::Comment(CommentRecord {
                 text: "sst-allow(effect): x".into(),
-                span,
+                span: span.clone(),
                 covers: None,
+            }),
+            Record::Body(BodyRecord {
+                name: "a::f".into(),
+                span,
             }),
         ];
         let mut out = Vec::new();

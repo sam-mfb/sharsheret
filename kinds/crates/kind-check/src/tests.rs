@@ -82,6 +82,7 @@ impl Project {
                     concern: None,
                     kind,
                     allowed_dependencies: vec![],
+                    allow_few_dependents: None,
                 }),
             );
         }
@@ -141,6 +142,22 @@ impl Project {
         self
     }
 
+    fn body(mut self, package: &str, name: &str, at: Span) -> Self {
+        self.facts.bodies.push(kind_facts::Body {
+            package: p(package),
+            name: name.into(),
+            at,
+        });
+        self
+    }
+
+    fn allow_few_dependents(mut self, module: &str) -> Self {
+        if let Some(LabelState::Labeled(label)) = self.labels.get_mut(module) {
+            label.allow_few_dependents = Some("for plugins".into());
+        }
+        self
+    }
+
     fn check(&self) -> Report {
         check(
             &self.facts,
@@ -163,6 +180,7 @@ fn rules(report: &Report, module: &str) -> Vec<(Severity, &'static str)> {
 fn a_logic_module_with_only_pure_calls_passes() {
     let report = Project::new()
         .module("calc", Some(Kind::Logic), &[])
+        .body("calc", "calc::sum", at("calc.rs", 0))
         .external(
             f("calc", "sum"),
             "std",
@@ -616,4 +634,186 @@ fn a_module_spanning_packages_is_checked_as_one() {
         ]
     );
     assert!(report.render().contains("packages: driver, facts, records"));
+}
+
+/// A contract `shape` that `a` and `b` depend on, so it has enough dependents.
+fn with_contract(deps: &[&str]) -> Project {
+    Project::new()
+        .module("shape", Some(Kind::Contract), deps)
+        .module("a", Some(Kind::Logic), &["shape"])
+        .module("b", Some(Kind::Logic), &["shape"])
+}
+
+#[test]
+fn a_contract_with_only_declarations_passes_and_is_inferred_as_contract() {
+    let report = with_contract(&[]).check();
+    assert!(rules(&report, "shape").is_empty());
+    assert_eq!(report.modules[&m("shape")].inferred, Kind::Contract);
+}
+
+#[test]
+fn a_contract_may_hold_bodies_only_where_a_logic_waiver_covers_them() {
+    let report = with_contract(&[])
+        .body("shape", "shape::Area::of", at("s.rs", 10))
+        .body("shape", "<impl Display for Area>", at("s.rs", 40))
+        .waiver(
+            "shape",
+            "sst-allow(logic): A stand-in for tests.",
+            at("s.rs", 30),
+            Some(Span {
+                hi: 60,
+                ..at("s.rs", 35)
+            }),
+        )
+        .check();
+    assert_eq!(
+        rules(&report, "shape"),
+        vec![(Severity::Violation, "contract-code")]
+    );
+    let code = &report.findings[0];
+    assert!(code.message.ends_with("holds code: shape::Area::of"));
+    assert_eq!(code.at, Some(at("s.rs", 10)));
+    let summary = &report.modules[&m("shape")];
+    assert_eq!((summary.code, summary.code_waived), (1, 1));
+    assert_eq!(summary.inferred, Kind::Logic);
+}
+
+#[test]
+fn a_contract_whose_only_bodies_are_waived_is_inferred_as_contract() {
+    let report = with_contract(&[])
+        .body("shape", "shape::f", at("s.rs", 10))
+        .waiver(
+            "shape",
+            "sst-allow(logic): x",
+            at("s.rs", 0),
+            Some(Span {
+                hi: 20,
+                ..at("s.rs", 5)
+            }),
+        )
+        .check();
+    assert!(rules(&report, "shape").is_empty());
+    assert_eq!(report.modules[&m("shape")].inferred, Kind::Contract);
+}
+
+#[test]
+fn a_logic_waiver_outside_a_contract_approves_nothing() {
+    let report = Project::new()
+        .module("calc", Some(Kind::Logic), &[])
+        .body("calc", "calc::f", at("c.rs", 10))
+        .waiver(
+            "calc",
+            "sst-allow(logic): x",
+            at("c.rs", 0),
+            Some(Span {
+                hi: 20,
+                ..at("c.rs", 5)
+            }),
+        )
+        .check();
+    assert_eq!(
+        rules(&report, "calc"),
+        vec![(Severity::Warning, "unused-waiver")]
+    );
+    assert!(report.findings[0].message.contains("a waiver for logic"));
+    assert_eq!(report.modules[&m("calc")].code_waived, 0);
+}
+
+#[test]
+fn a_contract_depends_only_on_contracts_unless_its_label_allows_more() {
+    let report = with_contract(&["units", "calc", "io"])
+        .module("units", Some(Kind::Contract), &[])
+        .module("calc", Some(Kind::Logic), &[])
+        .module("io", Some(Kind::Effect), &[])
+        .allow("shape", "io")
+        .check();
+    let mut found: Vec<(Severity, &str, &str)> = report
+        .findings
+        .iter()
+        .filter(|f| f.module == Some(m("shape")))
+        .map(|f| (f.severity, f.rule, f.message.as_str()))
+        .collect();
+    found.sort();
+    assert_eq!(
+        found,
+        vec![
+            (
+                Severity::Violation,
+                "dependency",
+                "is contract but depends on calc (logic); a contract may depend only on other contracts"
+            ),
+            (
+                Severity::Note,
+                "dependency",
+                "depends on io (effect), allowed by its label: because"
+            ),
+        ]
+    );
+}
+
+#[test]
+fn a_contract_with_fewer_than_two_dependents_is_a_warning_its_label_can_allow() {
+    let report = Project::new()
+        .module("lonely", Some(Kind::Contract), &[])
+        .module("single", Some(Kind::Contract), &[])
+        .module("plugin", Some(Kind::Contract), &[])
+        .allow_few_dependents("plugin")
+        .module("pair", Some(Kind::Contract), &[])
+        .allow_few_dependents("pair")
+        .module("calc", Some(Kind::Logic), &[])
+        .allow_few_dependents("calc")
+        .module("a", Some(Kind::Composition), &["single", "pair"])
+        .module("b", Some(Kind::Composition), &["pair"])
+        .check();
+    let message = |module: &str| -> Vec<(Severity, &str, &str)> {
+        report
+            .findings
+            .iter()
+            .filter(|f| f.module == Some(m(module)))
+            .map(|f| (f.severity, f.rule, f.message.as_str()))
+            .collect()
+    };
+    assert_eq!(
+        message("lonely"),
+        vec![(
+            Severity::Warning,
+            "contract-dependents",
+            "is contract but no other module depends on it; a contract stands between at least two modules"
+        )]
+    );
+    assert_eq!(
+        message("single"),
+        vec![(
+            Severity::Warning,
+            "contract-dependents",
+            "is contract but only one other module depends on it; a contract stands between at least two modules"
+        )]
+    );
+    assert_eq!(
+        message("plugin"),
+        vec![(
+            Severity::Note,
+            "contract-dependents",
+            "is contract and no other module depends on it, allowed by its label: for plugins"
+        )]
+    );
+    assert_eq!(
+        rules(&report, "pair"),
+        vec![(Severity::Warning, "unused-allowance")]
+    );
+    assert_eq!(
+        rules(&report, "calc"),
+        vec![(Severity::Warning, "unused-allowance")]
+    );
+}
+
+#[test]
+fn the_report_shows_bodies_for_contracts_only() {
+    let text = with_contract(&[])
+        .body("shape", "shape::f", at("s.rs", 1))
+        .body("a", "a::f", at("a.rs", 1))
+        .check()
+        .render();
+    assert!(text.contains("undetermined 0, code 1 (waived 0)  (code looks like logic)"));
+    assert!(!text.contains("code 0"));
 }

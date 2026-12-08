@@ -9,7 +9,8 @@
 //!
 //! The label states the module's concern, the kind its developer declares
 //! it to be, and any dependencies the developer approves although the rules
-//! forbid them. The concern is for people to read; nothing checks it.
+//! forbid them. The concern is for people to read; nothing checks it. A
+//! contract that fewer than two other modules depend on can say why.
 //!
 //! ```toml
 //! concern = "Works out when the next run is due."
@@ -18,6 +19,11 @@
 //! [[allow-dependency]]
 //! module = "system-clock"
 //! reason = "Reads the clock only in its test stand-in."
+//! ```
+//!
+//! ```toml
+//! kind = "contract"
+//! allow-few-dependents = "Implemented by plugins outside this project."
 //! ```
 //!
 //! A module is named after its directory's last component, or the whole
@@ -64,6 +70,8 @@ pub struct ModuleLabel {
     pub concern: Option<String>,
     pub kind: Kind,
     pub allowed_dependencies: Vec<AllowedDependency>,
+    /// Why a contract may have fewer than two dependent modules, if it may.
+    pub allow_few_dependents: Option<String>,
 }
 
 /// A dependency the developer approves despite the rules, with the reason.
@@ -86,6 +94,7 @@ struct LabelForm {
     kind: String,
     #[serde(default)]
     allow_dependency: Vec<AllowedForm>,
+    allow_few_dependents: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -137,10 +146,19 @@ pub fn parse(text: &str) -> Result<ModuleLabel, LabelError> {
         Some(concern) => Some(concern.trim().to_string()),
         None => None,
     };
+    let allow_few_dependents = match form.allow_few_dependents {
+        Some(reason) if reason.trim().is_empty() => {
+            return Err(LabelError {
+                message: "allow-few-dependents gives no reason".to_string(),
+            });
+        }
+        reason => reason.map(|r| r.trim().to_string()),
+    };
     Ok(ModuleLabel {
         concern,
         kind,
         allowed_dependencies,
+        allow_few_dependents,
     })
 }
 
@@ -174,6 +192,22 @@ mod tests {
                 .unwrap_err()
                 .message
                 .contains("concern is empty")
+        );
+    }
+
+    #[test]
+    fn reads_an_allowance_for_few_dependents() {
+        let label = parse("kind = \"contract\"\nallow-few-dependents = \"plugins\"").unwrap();
+        assert_eq!(label.allow_few_dependents.as_deref(), Some("plugins"));
+        assert_eq!(
+            parse("kind = \"contract\"").unwrap().allow_few_dependents,
+            None
+        );
+        assert!(
+            parse("kind = \"contract\"\nallow-few-dependents = \"\"")
+                .unwrap_err()
+                .message
+                .contains("gives no reason")
         );
     }
 

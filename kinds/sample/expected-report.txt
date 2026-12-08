@@ -1,20 +1,26 @@
 Modules
-  alerts        effect       performs 1, waived 0, reaches 0, undetermined 0
-                packages: alert-message, alerts
-  app           composition  performs 1, waived 0, reaches 3, undetermined 0  (code looks like effect)
-  clock         contract     performs 0, waived 0, reaches 0, undetermined 0
-  notes         unlabeled    performs 1, waived 0, reaches 0, undetermined 0  (code looks like effect)
-  report        logic        performs 1, waived 0, reaches 0, undetermined 0  (code looks like effect)
-  schedule      logic        performs 0, waived 0, reaches 0, undetermined 1
-  stamp         logic        performs 0, waived 0, reaches 1, undetermined 0  (code looks like composition)
-  system-clock  effect       performs 1, waived 0, reaches 0, undetermined 0
-  tally         logic        performs 1, waived 2, reaches 0, undetermined 0  (code looks like effect)
+  alerts         effect       performs 1, waived 0, reaches 0, undetermined 0
+                 packages: alert-message, alerts
+  app            composition  performs 1, waived 0, reaches 3, undetermined 0  (code looks like effect)
+  clock          contract     performs 0, waived 0, reaches 0, undetermined 0, code 0 (waived 0)
+  clock-testing  logic        performs 0, waived 0, reaches 0, undetermined 0
+  notes          unlabeled    performs 1, waived 0, reaches 0, undetermined 0  (code looks like effect)
+  priority       contract     performs 0, waived 0, reaches 0, undetermined 0, code 1 (waived 2)  (code looks like logic)
+  report         logic        performs 1, waived 0, reaches 0, undetermined 0  (code looks like effect)
+  schedule       logic        performs 0, waived 0, reaches 0, undetermined 1
+  stamp          logic        performs 0, waived 0, reaches 1, undetermined 0  (code looks like composition)
+  system-clock   effect       performs 1, waived 0, reaches 0, undetermined 0
+  tally          logic        performs 1, waived 2, reaches 0, undetermined 0  (code looks like effect)
 
 Findings
   warning    declarations.toml declares beacon 2.0.0, but the build uses 2.1.0 [declaration-version]
   violation  app is composition but performs an effect (io): std::fs::write [performs-effect]
              at crates/app/src/main.rs:13:13
   warning    notes has no label file; its code looks like effect [label]
+  violation  priority is contract but holds code: Priority::is_urgent [contract-code]
+             at crates/priority/src/lib.rs:15:5
+  violation  priority is contract but depends on tally (logic); a contract may depend only on other contracts [dependency]
+  warning    priority is contract but only one other module depends on it; a contract stands between at least two modules [contract-dependents]
   violation  report is logic but performs an effect (io): std::io::stdio::_print [performs-effect]
              at crates/report/src/lib.rs:5:5
   warning    schedule calls mathx, which no declaration classifies [undetermined]
@@ -28,7 +34,7 @@ Findings
              at crates/tally/src/lib.rs:19:5
   violation  tally has a malformed waiver: not a waiver: expected `sst-allow(<rule>): <reason>` [waiver]
              at crates/tally/src/lib.rs:29:1
-  warning    tally has an effect waiver that approves nothing [unused-waiver]
+  warning    tally has a waiver for effect that approves nothing [unused-waiver]
              at crates/tally/src/lib.rs:24:1
 
-7 violations, 4 warnings, 0 notes. Declarations: declarations.toml, shipped rust-std.toml
+9 violations, 5 warnings, 0 notes. Declarations: declarations.toml, shipped rust-std.toml

@@ -1,0 +1,2 @@
+concern = "Defines how urgent an alert is."
+kind = "contract"

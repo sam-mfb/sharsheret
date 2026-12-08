@@ -11,17 +11,20 @@ impl Report {
         out.push_str("Modules\n");
         for (name, m) in &self.modules {
             let declared = m.declared.map(|k| k.name()).unwrap_or("unlabeled");
-            // Contracts are not yet inferred; they look like logic.
-            let agrees = m.declared == Some(m.inferred)
-                || (m.declared == Some(Kind::Contract) && m.inferred == Kind::Logic);
-            let inferred = if agrees {
+            let inferred = if m.declared == Some(m.inferred) {
                 String::new()
             } else {
                 format!("  (code looks like {})", m.inferred)
             };
+            // Bodies matter only in a contract.
+            let code = if m.declared == Some(Kind::Contract) {
+                format!(", code {} (waived {})", m.code, m.code_waived)
+            } else {
+                String::new()
+            };
             let _ = writeln!(
                 out,
-                "  {:width$}  {declared:<11}  performs {}, waived {}, reaches {}, undetermined {}{inferred}",
+                "  {:width$}  {declared:<11}  performs {}, waived {}, reaches {}, undetermined {}{code}{inferred}",
                 name.0, m.performs, m.waived, m.reaches, m.undetermined
             );
             if m.packages.len() > 1 || m.packages.first().is_some_and(|p| p.0 != name.0) {

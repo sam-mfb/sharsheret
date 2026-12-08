@@ -3,12 +3,14 @@
 //! A comment covers the next item in its file (a function, method, impl,
 //! trait, module, type, constant or static) when only whitespace, other
 //! comments and attributes come between them. Otherwise it covers nothing.
-//! Doc comments are never addressed to the checker.
+//! A comment before `mod name;` covers the whole file the module is read
+//! from. Doc comments are never addressed to the checker.
 
 use crate::spans::span;
 use facts_rust_records as r;
+use rustc_hir::ItemKind;
 use rustc_hir::def::DefKind;
-use rustc_hir::def_id::LOCAL_CRATE;
+use rustc_hir::def_id::{CRATE_DEF_ID, LOCAL_CRATE};
 use rustc_lexer::{FrontmatterAllowed, TokenKind, tokenize};
 use rustc_middle::ty::TyCtxt;
 use rustc_span::{BytePos, Span};
@@ -18,10 +20,13 @@ const PREFIX: &str = "sst-";
 
 pub fn collect(tcx: TyCtxt<'_>) -> Vec<r::Record> {
     let map = tcx.sess.source_map();
-    // Every item that a comment can cover, by the file it starts in.
-    let items: Vec<Span> = tcx
+    // Every item that a comment can cover: where it is written, and what it
+    // covers. They differ only for a module, whose contents may be in a file
+    // of their own.
+    let items: Vec<(Span, Span)> = tcx
         .hir_crate_items(())
         .definitions()
+        .filter(|id| *id != CRATE_DEF_ID)
         .filter(|id| {
             matches!(
                 tcx.def_kind(*id),
@@ -38,8 +43,18 @@ pub fn collect(tcx: TyCtxt<'_>) -> Vec<r::Record> {
                     | DefKind::Static { .. }
             )
         })
-        .map(|id| tcx.hir_span_with_body(tcx.local_def_id_to_hir_id(id)))
-        .filter(|s| !s.from_expansion())
+        .map(|id| {
+            let whole = tcx.hir_span_with_body(tcx.local_def_id_to_hir_id(id));
+            // Only a module item; methods and associated constants are not items.
+            if tcx.def_kind(id) == DefKind::Mod
+                && let ItemKind::Mod(_, module) = tcx.hir_expect_item(id).kind
+            {
+                (whole, module.spans.inner_span)
+            } else {
+                (whole, whole)
+            }
+        })
+        .filter(|(written, _)| !written.from_expansion())
         .collect();
 
     let mut records = Vec::new();
@@ -66,13 +81,15 @@ pub fn collect(tcx: TyCtxt<'_>) -> Vec<r::Record> {
                 let after = offset + len;
                 let covers = items
                     .iter()
-                    .filter(|item| item.lo() >= comment.hi() && item.lo() < file.end_position())
-                    .min_by_key(|item| (item.lo(), std::cmp::Reverse(item.hi())))
-                    .filter(|item| {
-                        let gap = (item.lo() - start).0 as usize;
+                    .filter(|(written, _)| {
+                        written.lo() >= comment.hi() && written.lo() < file.end_position()
+                    })
+                    .min_by_key(|(written, _)| (written.lo(), std::cmp::Reverse(written.hi())))
+                    .filter(|(written, _)| {
+                        let gap = (written.lo() - start).0 as usize;
                         only_attributes_between(&source[after..gap])
                     })
-                    .and_then(|item| span(tcx, *item));
+                    .and_then(|(_, covers)| span(tcx, *covers));
                 if let Some(at) = span(tcx, comment) {
                     records.push(r::Record::Comment(r::CommentRecord {
                         text: body.trim().to_string(),

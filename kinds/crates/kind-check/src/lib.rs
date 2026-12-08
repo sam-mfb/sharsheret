@@ -12,21 +12,25 @@
 //! - logic and contract: perform no effect and reach none.
 //! - composition: perform no effect; reaching effects is its job.
 //! - effect: perform at least one effect.
-//! - every kind but composition: depend on no effect or composition module.
+//! - logic and effect: depend on no effect or composition module.
+//! - contract: hold no bodies, only declarations, and depend only on other
+//!   contracts. Fewer than two other modules depending on it is a warning:
+//!   a contract stands between modules.
 //!
 //! A waiver for `effect` approves an effect site inside the code it covers,
 //! in a module whose kind forbids it. A waived site does not count as
 //! performed, so it does not make callers reach an effect either. A waiver
-//! that approves nothing is reported. A label may also approve dependencies
-//! the last rule forbids.
+//! for `logic` approves the bodies it covers in a contract. A waiver that
+//! approves nothing is reported. A label may also approve dependencies the
+//! rules forbid, and a contract with few dependents.
 //!
 //! Calls into outside packages that no declaration classifies are
 //! undetermined. They are reported, never assumed pure or effectful.
 //!
 //! The check also infers a kind from the code alone: effect if the module
 //! performs an effect; composition if it reaches one or depends on an effect
-//! or composition module; logic otherwise. Contracts are not yet told apart
-//! from logic.
+//! or composition module; contract if it holds no bodies but those waived;
+//! logic otherwise.
 
 mod render;
 #[cfg(test)]
@@ -73,6 +77,10 @@ pub struct ModuleSummary {
     pub reaches: usize,
     /// Calls into outside operations no declaration classifies.
     pub undetermined: usize,
+    /// Bodies not waived.
+    pub code: usize,
+    /// Bodies approved by a waiver.
+    pub code_waived: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -118,6 +126,29 @@ pub fn check(facts: &ProjectFacts, modules: &Modules, declarations: &Declaration
     let module_of = |package: &PackageName| module_of(modules, package);
 
     let mut active = read_directives(facts, modules, &mut findings);
+
+    // Bodies, with those a waiver approves in a contract.
+    let mut bodies: Vec<(ModuleName, &kind_facts::Body, bool)> = Vec::new();
+    for body in &facts.bodies {
+        let module = module_of(&body.package);
+        let waived = kind_of(&module) == Some(Kind::Contract)
+            && active
+                .iter_mut()
+                .find(|w| {
+                    w.rule == Rule::Logic && w.module == module && w.covers.contains(&body.at)
+                })
+                .map(|w| w.used = true)
+                .is_some();
+        bodies.push((module, body, waived));
+    }
+
+    // How many other modules depend on each module.
+    let mut dependents: BTreeMap<&ModuleName, usize> = BTreeMap::new();
+    for (name, module) in &modules.modules {
+        for dependency in module.dependencies.iter().filter(|d| *d != name) {
+            *dependents.entry(dependency).or_default() += 1;
+        }
+    }
 
     // Classify every call.
     let mut sites = Vec::new();
@@ -209,16 +240,35 @@ pub fn check(facts: &ProjectFacts, modules: &Modules, declarations: &Declaration
             .map(|((_, package), spans)| (package, spans))
             .collect();
         let undetermined_count = undetermined_here.iter().map(|(_, s)| s.len()).sum();
-        let forbidden_dependencies: Vec<&ModuleName> = module
-            .dependencies
+        let on_effects =
+            |d: &&ModuleName| matches!(kind_of(d), Some(Kind::Effect | Kind::Composition));
+        let effect_dependencies = module.dependencies.iter().filter(on_effects).count();
+        let forbidden_dependencies: Vec<&ModuleName> = match kind_of(name) {
+            Some(Kind::Composition) => vec![],
+            Some(Kind::Contract) => module
+                .dependencies
+                .iter()
+                .filter(|d| kind_of(d).is_some_and(|k| k != Kind::Contract))
+                .collect(),
+            _ => module.dependencies.iter().filter(on_effects).collect(),
+        };
+        let own_bodies: Vec<&kind_facts::Body> = bodies
             .iter()
-            .filter(|d| matches!(kind_of(d), Some(Kind::Effect | Kind::Composition)))
+            .filter(|(module, _, _)| module == name)
+            .map(|(_, body, _)| *body)
+            .collect();
+        let code: Vec<&kind_facts::Body> = bodies
+            .iter()
+            .filter(|(module, _, waived)| module == name && !waived)
+            .map(|(_, body, _)| *body)
             .collect();
 
         let inferred = if !performed.is_empty() {
             Kind::Effect
-        } else if !reaches.is_empty() || !forbidden_dependencies.is_empty() {
+        } else if !reaches.is_empty() || effect_dependencies > 0 {
             Kind::Composition
+        } else if code.is_empty() {
+            Kind::Contract
         } else {
             Kind::Logic
         };
@@ -232,6 +282,8 @@ pub fn check(facts: &ProjectFacts, modules: &Modules, declarations: &Declaration
                 waived: own.len() - performed.len(),
                 reaches: reaches.len(),
                 undetermined: undetermined_count,
+                code: code.len(),
+                code_waived: own_bodies.len() - code.len(),
             },
         );
 
@@ -341,38 +393,84 @@ pub fn check(facts: &ProjectFacts, modules: &Modules, declarations: &Declaration
                 );
             }
         }
-        // Rule 3.9: only composition depends on effect or composition modules.
-        if kind != Kind::Composition {
-            for dependency in &forbidden_dependencies {
-                let dependency_kind = kind_of(dependency).map(Kind::name).unwrap_or("?");
-                match label
-                    .allowed_dependencies
-                    .iter()
-                    .find(|a| a.module == dependency.0)
-                {
-                    Some(allowed) => add(
+        if kind == Kind::Contract {
+            for body in &code {
+                add(
+                    Severity::Violation,
+                    "contract-code",
+                    format!("is contract but holds code: {}", body.name),
+                    vec![&body.at],
+                );
+            }
+            let count = dependents.get(name).copied().unwrap_or(0);
+            if count < 2 {
+                let depends = match count {
+                    0 => "no other module depends on it".to_string(),
+                    _ => "only one other module depends on it".to_string(),
+                };
+                match &label.allow_few_dependents {
+                    Some(reason) => add(
                         Severity::Note,
-                        "dependency",
-                        format!(
-                            "depends on {dependency} ({dependency_kind}), allowed by its label: {}",
-                            allowed.reason
-                        ),
+                        "contract-dependents",
+                        format!("is contract and {depends}, allowed by its label: {reason}"),
                         vec![],
                     ),
                     None => add(
-                        Severity::Violation,
-                        "dependency",
+                        Severity::Warning,
+                        "contract-dependents",
                         format!(
-                            "is {kind} but depends on {dependency} ({dependency_kind}); only composition may depend on effect or composition modules"
+                            "is contract but {depends}; a contract stands between at least two modules"
                         ),
                         vec![],
                     ),
                 }
             }
         }
+        if label.allow_few_dependents.is_some()
+            && (kind != Kind::Contract || dependents.get(name).copied().unwrap_or(0) >= 2)
+        {
+            add(
+                Severity::Warning,
+                "unused-allowance",
+                "its label allows few dependents, which needs no allowance".to_string(),
+                vec![],
+            );
+        }
+        // Rule 3.9: only composition depends on effect or composition
+        // modules; a contract depends only on contracts.
+        for dependency in &forbidden_dependencies {
+            let dependency_kind = kind_of(dependency).map(Kind::name).unwrap_or("?");
+            let rule = if kind == Kind::Contract {
+                "a contract may depend only on other contracts"
+            } else {
+                "only composition may depend on effect or composition modules"
+            };
+            match label
+                .allowed_dependencies
+                .iter()
+                .find(|a| a.module == dependency.0)
+            {
+                Some(allowed) => add(
+                    Severity::Note,
+                    "dependency",
+                    format!(
+                        "depends on {dependency} ({dependency_kind}), allowed by its label: {}",
+                        allowed.reason
+                    ),
+                    vec![],
+                ),
+                None => add(
+                    Severity::Violation,
+                    "dependency",
+                    format!("is {kind} but depends on {dependency} ({dependency_kind}); {rule}"),
+                    vec![],
+                ),
+            }
+        }
+
         for allowed in &label.allowed_dependencies {
             let needed = forbidden_dependencies.iter().any(|d| d.0 == allowed.module);
-            if !needed || kind == Kind::Composition {
+            if !needed {
                 add(
                     Severity::Warning,
                     "unused-allowance",
@@ -386,12 +484,15 @@ pub fn check(facts: &ProjectFacts, modules: &Modules, declarations: &Declaration
         }
     }
 
-    for waiver in active.iter().filter(|w| !w.used && w.rule == Rule::Effect) {
+    for waiver in active.iter().filter(|w| !w.used) {
         findings.push(Finding {
             severity: Severity::Warning,
             module: Some(waiver.module.clone()),
             rule: "unused-waiver",
-            message: "has an effect waiver that approves nothing".to_string(),
+            message: format!(
+                "has a waiver for {} that approves nothing",
+                waiver.rule.name()
+            ),
             at: Some(waiver.at.clone()),
             more: 0,
         });

@@ -1,0 +1,2 @@
+concern = "Provides stand-in clocks for tests."
+kind = "logic"

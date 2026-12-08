@@ -1,15 +1,7 @@
-//! The contract for telling the time.
+//! The contract for telling the time. Stand-ins for tests live in
+//! `clock-testing`, so this holds declarations only.
 
 /// Seconds since some fixed start.
 pub trait Clock {
     fn now(&self) -> u64;
-}
-
-/// A clock that always says the same time, for tests.
-pub struct FixedClock(pub u64);
-
-impl Clock for FixedClock {
-    fn now(&self) -> u64 {
-        self.0
-    }
 }

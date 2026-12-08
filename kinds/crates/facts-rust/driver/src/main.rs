@@ -1,6 +1,6 @@
 //! A rustc wrapper for Cargo's `RUSTC_WORKSPACE_WRAPPER`. It compiles each
 //! workspace crate as rustc would and, after analysis, writes the crate's
-//! calls and checker comments to a file in the records directory.
+//! calls, bodies and checker comments to a file in the records directory.
 #![feature(rustc_private)]
 
 extern crate rustc_driver;
@@ -11,6 +11,7 @@ extern crate rustc_middle;
 extern crate rustc_public;
 extern crate rustc_span;
 
+mod bodies;
 mod calls;
 mod comments;
 mod spans;
@@ -51,6 +52,7 @@ impl rustc_driver::Callbacks for Collector {
             };
             let mut records = vec![Record::Unit(unit.clone())];
             records.extend(calls::collect(tcx));
+            records.extend(bodies::collect(tcx));
             records.extend(comments::collect(tcx));
             if let Err(error) = write_file(dir, &unit, &records) {
                 self.failure = Some(format!(

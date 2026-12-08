@@ -7,3 +7,6 @@ publish.workspace = true
 [dependencies]
 clock = { path = "../clock" }
 mathx = { path = "../../vendor/mathx" }
+
+[dev-dependencies]
+clock-testing = { path = "../clock-testing" }

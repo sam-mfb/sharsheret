@@ -164,6 +164,7 @@ mod tests {
             concern: None,
             kind,
             allowed_dependencies: vec![],
+            allow_few_dependents: None,
         })
     }
 

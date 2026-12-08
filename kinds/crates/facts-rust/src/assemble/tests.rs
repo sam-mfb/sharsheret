@@ -1,5 +1,5 @@
 use super::*;
-use facts_rust_records::{CallRecord, CommentRecord, Def, GapRecord, Unit};
+use facts_rust_records::{BodyRecord, CallRecord, CommentRecord, Def, GapRecord, Unit};
 
 const METADATA: &str = r#"{
   "workspace_members": ["path+file:///p/crates/app#0.1.0", "path+file:///p/crates/clock-core#0.1.0"],
@@ -162,6 +162,26 @@ fn comments_become_directives_once_per_package_and_gaps_are_kept() {
     assert_eq!(facts.directives[0].covers.as_ref().unwrap().lo, 5);
     assert_eq!(facts.gaps.len(), 1);
     assert_eq!(facts.gaps[0].package, Some(PackageName("app".into())));
+}
+
+#[test]
+fn bodies_are_kept_once_per_package() {
+    let body = Record::Body(BodyRecord {
+        name: "app::run".into(),
+        span: rspan("/p/crates/app/src/lib.rs", 3),
+    });
+    let facts = facts(
+        ws(),
+        vec![
+            vec![unit("app", "app"), body.clone()],
+            vec![unit("app", "app_bin"), body],
+        ],
+        Path::new("/p"),
+    );
+    assert_eq!(facts.bodies.len(), 1);
+    assert_eq!(facts.bodies[0].package, PackageName("app".into()));
+    assert_eq!(facts.bodies[0].name, "app::run");
+    assert_eq!(facts.bodies[0].at.file, "crates/app/src/lib.rs");
 }
 
 #[test]
