@@ -208,6 +208,7 @@ pub fn facts(workspace: Workspace, crates: Vec<Vec<Record>>, root: &Path) -> Pro
                             package: package.clone(),
                             name: body.name.clone(),
                             at,
+                            logic: body.logic.iter().map(span).collect(),
                         });
                     }
                 }

@@ -1,7 +1,7 @@
 Modules
   alerts         effect       performs 1, waived 0, reaches 0, undetermined 0
                  packages: alert-message, alerts
-  app            composition  performs 1, waived 0, reaches 3, undetermined 0  (code looks like effect)
+  app            composition  performs 1, waived 0, reaches 4, undetermined 0, logic 1 (waived 1)  (code looks like effect)
   clock          contract     performs 0, waived 0, reaches 0, undetermined 0, code 0 (waived 0)
   clock-testing  logic        performs 0, waived 0, reaches 0, undetermined 0
   notes          unlabeled    performs 1, waived 0, reaches 0, undetermined 0  (code looks like effect)
@@ -14,8 +14,10 @@ Modules
 
 Findings
   warning    declarations.toml declares beacon 2.0.0, but the build uses 2.1.0 [declaration-version]
+  violation  app is composition but main does more than wire, such as a branch, loop or operator [composition-logic]
+             at crates/app/src/main.rs:13:27 and 1 more place
   violation  app is composition but performs an effect (io): std::fs::write [performs-effect]
-             at crates/app/src/main.rs:13:13
+             at crates/app/src/main.rs:15:13
   warning    notes has no label file; its code looks like effect [label]
   violation  priority is contract but holds code: Priority::is_urgent [contract-code]
              at crates/priority/src/lib.rs:15:5
@@ -37,4 +39,4 @@ Findings
   warning    tally has a waiver for effect that approves nothing [unused-waiver]
              at crates/tally/src/lib.rs:24:1
 
-9 violations, 5 warnings, 0 notes. Declarations: declarations.toml, shipped rust-std.toml
+10 violations, 5 warnings, 0 notes. Declarations: declarations.toml, shipped rust-std.toml

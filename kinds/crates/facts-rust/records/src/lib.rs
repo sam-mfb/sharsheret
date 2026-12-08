@@ -81,6 +81,8 @@ pub struct CommentRecord {
 pub struct BodyRecord {
     pub name: String,
     pub span: Span,
+    /// Where the body does more than wire, in source order.
+    pub logic: Vec<Span>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -153,7 +155,8 @@ mod tests {
             }),
             Record::Body(BodyRecord {
                 name: "a::f".into(),
-                span,
+                span: span.clone(),
+                logic: vec![span],
             }),
         ];
         let mut out = Vec::new();

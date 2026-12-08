@@ -16,11 +16,13 @@ impl Report {
             } else {
                 format!("  (code looks like {})", m.inferred)
             };
-            // Bodies matter only in a contract.
-            let code = if m.declared == Some(Kind::Contract) {
-                format!(", code {} (waived {})", m.code, m.code_waived)
-            } else {
-                String::new()
+            // Bodies matter in a contract; bodies with logic in composition.
+            let code = match m.declared {
+                Some(Kind::Contract) => format!(", code {} (waived {})", m.code, m.code_waived),
+                Some(Kind::Composition) => {
+                    format!(", logic {} (waived {})", m.logic, m.logic_waived)
+                }
+                _ => String::new(),
             };
             let _ = writeln!(
                 out,

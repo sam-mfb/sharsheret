@@ -169,6 +169,7 @@ fn bodies_are_kept_once_per_package() {
     let body = Record::Body(BodyRecord {
         name: "app::run".into(),
         span: rspan("/p/crates/app/src/lib.rs", 3),
+        logic: vec![rspan("/p/crates/app/src/lib.rs", 4)],
     });
     let facts = facts(
         ws(),
@@ -182,6 +183,8 @@ fn bodies_are_kept_once_per_package() {
     assert_eq!(facts.bodies[0].package, PackageName("app".into()));
     assert_eq!(facts.bodies[0].name, "app::run");
     assert_eq!(facts.bodies[0].at.file, "crates/app/src/lib.rs");
+    assert_eq!(facts.bodies[0].logic.len(), 1);
+    assert_eq!(facts.bodies[0].logic[0].file, "crates/app/src/lib.rs");
 }
 
 #[test]

@@ -10,7 +10,7 @@ A small workspace for trying the kind checker. Some modules follow the rules and
 | `schedule` | logic | Calls a clock it is given, so it reaches no effect. Calls `mathx`, which nobody declares: a warning. |
 | `system-clock` | effect | Reads the system time. Passes. |
 | `alerts` | effect | Two packages: `alerts`, and `alert-message` below it with no label of its own. Calls `beacon`, declared as a network effect, and uses `priority`. Passes. The declaration names an older version than the build uses: a warning. |
-| `app` | composition | Wires the real clock into the scheduler, which is allowed. Also writes a file itself: a violation. |
+| `app` | composition | Wires the real clock into the scheduler, which is allowed. Also writes a file itself, and branches in `main`: two violations. A branch in `quiet` is waived. |
 | `report` | logic | Prints: a violation. |
 | `tally` | logic | Two waived panics, one unwaived. One waiver sits inside a body, one is misspelled and one approves nothing. |
 | `stamp` | logic | Depends on `system-clock` and calls it directly instead of taking a `Clock`: two violations. |

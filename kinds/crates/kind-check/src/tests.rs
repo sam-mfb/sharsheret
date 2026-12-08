@@ -142,11 +142,17 @@ impl Project {
         self
     }
 
-    fn body(mut self, package: &str, name: &str, at: Span) -> Self {
+    fn body(self, package: &str, name: &str, at: Span) -> Self {
+        self.logic_body(package, name, at, vec![])
+    }
+
+    /// A body with logic at the given places.
+    fn logic_body(mut self, package: &str, name: &str, at: Span, logic: Vec<Span>) -> Self {
         self.facts.bodies.push(kind_facts::Body {
             package: p(package),
             name: name.into(),
             at,
+            logic,
         });
         self
     }
@@ -697,7 +703,7 @@ fn a_contract_whose_only_bodies_are_waived_is_inferred_as_contract() {
 }
 
 #[test]
-fn a_logic_waiver_outside_a_contract_approves_nothing() {
+fn a_logic_waiver_in_a_logic_module_approves_nothing() {
     let report = Project::new()
         .module("calc", Some(Kind::Logic), &[])
         .body("calc", "calc::f", at("c.rs", 10))
@@ -816,4 +822,86 @@ fn the_report_shows_bodies_for_contracts_only() {
         .render();
     assert!(text.contains("undetermined 0, code 1 (waived 0)  (code looks like logic)"));
     assert!(!text.contains("code 0"));
+}
+
+fn with_composition() -> Project {
+    Project::new().module("app", Some(Kind::Composition), &[])
+}
+
+#[test]
+fn a_composition_body_that_only_wires_passes() {
+    let report = with_composition()
+        .body("app", "app::main", at("main.rs", 10))
+        .check();
+    assert!(rules(&report, "app").is_empty());
+    let summary = &report.modules[&m("app")];
+    assert_eq!((summary.logic, summary.logic_waived), (0, 0));
+}
+
+#[test]
+fn a_composition_body_with_logic_is_one_violation_at_its_first_place_of_logic() {
+    let report = with_composition()
+        .logic_body(
+            "app",
+            "app::main",
+            at("main.rs", 10),
+            vec![at("main.rs", 20), at("main.rs", 30)],
+        )
+        .body("app", "app::wire", at("main.rs", 50))
+        .check();
+    assert_eq!(
+        rules(&report, "app"),
+        vec![(Severity::Violation, "composition-logic")]
+    );
+    let finding = &report.findings[0];
+    assert!(finding.message.contains("app::main does more than wire"));
+    assert_eq!(
+        (finding.at.clone(), finding.more),
+        (Some(at("main.rs", 20)), 1)
+    );
+    assert_eq!(report.modules[&m("app")].logic, 1);
+}
+
+#[test]
+fn a_logic_waiver_approves_a_composition_body_with_logic() {
+    let report = with_composition()
+        .logic_body(
+            "app",
+            "app::main",
+            at("main.rs", 10),
+            vec![at("main.rs", 20)],
+        )
+        .waiver(
+            "app",
+            "sst-allow(logic): Picks the store from the command line.",
+            at("main.rs", 0),
+            Some(Span {
+                hi: 40,
+                ..at("main.rs", 5)
+            }),
+        )
+        .check();
+    assert!(rules(&report, "app").is_empty());
+    let summary = &report.modules[&m("app")];
+    assert_eq!((summary.logic, summary.logic_waived), (0, 1));
+}
+
+#[test]
+fn a_logic_waiver_on_a_composition_body_that_only_wires_approves_nothing() {
+    let report = with_composition()
+        .body("app", "app::main", at("main.rs", 10))
+        .waiver(
+            "app",
+            "sst-allow(logic): x",
+            at("main.rs", 0),
+            Some(Span {
+                hi: 40,
+                ..at("main.rs", 5)
+            }),
+        )
+        .check();
+    assert_eq!(
+        rules(&report, "app"),
+        vec![(Severity::Warning, "unused-waiver")]
+    );
 }

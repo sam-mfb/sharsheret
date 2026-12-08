@@ -102,11 +102,18 @@ pub enum CallTarget {
 /// a declaration, such as a derived implementation. Each language says how
 /// its code divides into bodies. `name` is for people to read; `at` is
 /// where the body starts, such as its signature.
+///
+/// `logic` lists the places where the body does more than wire, in source
+/// order. Wiring is calling functions, building values, binding names,
+/// reading fields, taking references and returning. Branches, loops,
+/// operators and assignment are logic. Each language says which of its
+/// constructs wire, and leaves out code its tools write.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Body {
     pub package: PackageName,
     pub name: String,
     pub at: Span,
+    pub logic: Vec<Span>,
 }
 
 /// A comment addressed to the checker. `text` is the comment's content

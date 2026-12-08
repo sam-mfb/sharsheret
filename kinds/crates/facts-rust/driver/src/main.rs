@@ -14,6 +14,7 @@ extern crate rustc_span;
 mod bodies;
 mod calls;
 mod comments;
+mod logic;
 mod spans;
 
 use facts_rust_records::{RECORDS_DIR_VAR, Record, Unit, write_record};

@@ -10,7 +10,9 @@
 //! The rules, by declared kind:
 //!
 //! - logic and contract: perform no effect and reach none.
-//! - composition: perform no effect; reaching effects is its job.
+//! - composition: perform no effect; reaching effects is its job. Its
+//!   bodies only wire: they call, build values, bind names and return.
+//!   A body with logic, such as a branch, loop or operator, needs a waiver.
 //! - effect: perform at least one effect.
 //! - logic and effect: depend on no effect or composition module.
 //! - contract: hold no bodies, only declarations, and depend only on other
@@ -20,7 +22,8 @@
 //! A waiver for `effect` approves an effect site inside the code it covers,
 //! in a module whose kind forbids it. A waived site does not count as
 //! performed, so it does not make callers reach an effect either. A waiver
-//! for `logic` approves the bodies it covers in a contract. A waiver that
+//! for `logic` approves the bodies it covers in a contract, and the bodies
+//! with logic it covers in a composition module. A waiver that
 //! approves nothing is reported. A label may also approve dependencies the
 //! rules forbid, and a contract with few dependents.
 //!
@@ -81,6 +84,10 @@ pub struct ModuleSummary {
     pub code: usize,
     /// Bodies approved by a waiver.
     pub code_waived: usize,
+    /// Bodies with logic, not waived.
+    pub logic: usize,
+    /// Bodies with logic approved by a waiver.
+    pub logic_waived: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -127,11 +134,17 @@ pub fn check(facts: &ProjectFacts, modules: &Modules, declarations: &Declaration
 
     let mut active = read_directives(facts, modules, &mut findings);
 
-    // Bodies, with those a waiver approves in a contract.
+    // Bodies, with those a waiver approves: any body in a contract, and a
+    // body with logic in a composition module.
     let mut bodies: Vec<(ModuleName, &kind_facts::Body, bool)> = Vec::new();
     for body in &facts.bodies {
         let module = module_of(&body.package);
-        let waived = kind_of(&module) == Some(Kind::Contract)
+        let needs_waiver = match kind_of(&module) {
+            Some(Kind::Contract) => true,
+            Some(Kind::Composition) => !body.logic.is_empty(),
+            _ => false,
+        };
+        let waived = needs_waiver
             && active
                 .iter_mut()
                 .find(|w| {
@@ -252,16 +265,25 @@ pub fn check(facts: &ProjectFacts, modules: &Modules, declarations: &Declaration
                 .collect(),
             _ => module.dependencies.iter().filter(on_effects).collect(),
         };
-        let own_bodies: Vec<&kind_facts::Body> = bodies
+        let own_bodies: Vec<(&kind_facts::Body, bool)> = bodies
             .iter()
             .filter(|(module, _, _)| module == name)
-            .map(|(_, body, _)| *body)
+            .map(|(_, body, waived)| (*body, *waived))
             .collect();
-        let code: Vec<&kind_facts::Body> = bodies
+        let code: Vec<&kind_facts::Body> = own_bodies
             .iter()
-            .filter(|(module, _, waived)| module == name && !waived)
-            .map(|(_, body, _)| *body)
+            .filter(|(_, waived)| !waived)
+            .map(|(body, _)| *body)
             .collect();
+        let logic: Vec<&kind_facts::Body> = code
+            .iter()
+            .copied()
+            .filter(|body| !body.logic.is_empty())
+            .collect();
+        let logic_waived = own_bodies
+            .iter()
+            .filter(|(body, waived)| *waived && !body.logic.is_empty())
+            .count();
 
         let inferred = if !performed.is_empty() {
             Kind::Effect
@@ -284,6 +306,8 @@ pub fn check(facts: &ProjectFacts, modules: &Modules, declarations: &Declaration
                 undetermined: undetermined_count,
                 code: code.len(),
                 code_waived: own_bodies.len() - code.len(),
+                logic: logic.len(),
+                logic_waived,
             },
         );
 
@@ -390,6 +414,19 @@ pub fn check(facts: &ProjectFacts, modules: &Modules, declarations: &Declaration
                     "undetermined",
                     format!("calls {package}, which no declaration classifies"),
                     spans.iter().collect(),
+                );
+            }
+        }
+        if kind == Kind::Composition {
+            for body in &logic {
+                add(
+                    Severity::Violation,
+                    "composition-logic",
+                    format!(
+                        "is composition but {} does more than wire, such as a branch, loop or operator",
+                        body.name
+                    ),
+                    body.logic.iter().collect(),
                 );
             }
         }

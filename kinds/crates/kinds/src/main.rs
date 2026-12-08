@@ -29,6 +29,7 @@ struct Options {
 }
 
 // sst-allow(effect): The program receives its configuration from the command line.
+// sst-allow(logic): Turns the outcome into the exit status.
 fn main() -> ExitCode {
     let options = match options(std::env::args().skip(1).collect()) {
         Ok(options) => options,
@@ -47,6 +48,7 @@ fn main() -> ExitCode {
     }
 }
 
+// sst-allow(logic): Finds the optional files and the label files above each package.
 fn run(options: &Options) -> Result<usize, String> {
     let shipped =
         Declarations::parse(SHIPPED_DECLARATIONS, SHIPPED_LABEL).map_err(|e| e.to_string())?;
@@ -113,6 +115,7 @@ fn label(path: &std::path::Path, root: &std::path::Path) -> String {
         .to_string()
 }
 
+// sst-allow(logic): Parses the command line.
 fn options(args: Vec<String>) -> Result<Options, String> {
     const USAGE: &str =
         "usage: sst-kinds <project root> [--declarations <file>] [--work-dir <dir>]";

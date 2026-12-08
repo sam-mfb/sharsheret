@@ -5,7 +5,10 @@
 //! its methods are bound to the trait and a waiver is placed on the impl.
 //! Trait methods without a default, constants, types and impls with no
 //! methods are declarations. Impls that `#[derive]` writes are skipped.
+//!
+//! Each body comes with its places of logic; see [`crate::logic`].
 
+use crate::logic;
 use crate::spans::span;
 use facts_rust_records as r;
 use rustc_hir::def::DefKind;
@@ -24,10 +27,29 @@ pub fn collect(tcx: TyCtxt<'_>) -> Vec<r::Record> {
             records.push(r::Record::Body(r::BodyRecord {
                 name: impl_name(&path).unwrap_or(path),
                 span: at,
+                logic: logic_sites(tcx, id),
             }));
         }
     }
     records
+}
+
+/// The places of logic in a body; for a trait impl, in all its methods.
+fn logic_sites(tcx: TyCtxt<'_>, id: LocalDefId) -> Vec<r::Span> {
+    let owners: Vec<LocalDefId> = match tcx.def_kind(id) {
+        DefKind::Impl { .. } => tcx
+            .associated_item_def_ids(id)
+            .iter()
+            .filter_map(|item| item.as_local())
+            .collect(),
+        _ => vec![id],
+    };
+    owners
+        .into_iter()
+        .filter_map(|owner| tcx.hir_maybe_body_owned_by(owner))
+        .flat_map(|body| logic::sites(tcx, body))
+        .filter_map(|site| span(tcx, site))
+        .collect()
 }
 
 fn is_body(tcx: TyCtxt<'_>, id: LocalDefId) -> bool {
